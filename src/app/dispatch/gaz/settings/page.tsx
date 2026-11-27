@@ -289,7 +289,7 @@ export default function DispatchSettingsPage() {
         <Card title="Remettre les compteurs à zéro" subtitle="À utiliser seulement pour repartir d'une page blanche (par exemple après une période de test).">
           <div className="space-y-3 p-5 text-sm text-slate-700">
             <p><strong className="text-slate-900">Effacé :</strong> ventes, dépenses, pointages, positions des camions, chargements chauffeurs et comptoir, stock (remis à 0), commandes, caisses et bulletins de paie.</p>
-            <p><strong className="text-slate-900">Conservé :</strong> clients, chauffeurs, convoyeurs, zones, marques, prix, consignes et commissions.</p>
+            <p><strong className="text-slate-900">Conservé :</strong> clients, chauffeurs, convoyeurs, zones, marques, prix, consignes, commissions, ainsi que les entrepôts, leurs zones de stockage et les casiers (vidés, avec leurs codes-barres).</p>
             <button type="button" onClick={() => { setCode(''); setReset('code'); }} className="inline-flex h-9 items-center rounded-lg bg-red-600 px-4 text-sm font-semibold text-white hover:bg-red-700">Réinitialiser les données…</button>
           </div>
         </Card>

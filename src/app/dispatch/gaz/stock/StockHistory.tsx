@@ -7,16 +7,18 @@ import { ACTION_LABELS, type CompanyFilter, localDay, matchesCompany } from './s
 import { generateStockReport } from './stockReport';
 import type { StockActivityLog } from '../../../../stores/useDispatchGazStore';
 
-type Kind = 'all' | 'chauffeurs' | 'comptoir' | 'ajustements' | 'avaries';
+type Kind = 'all' | 'chauffeurs' | 'comptoir' | 'casiers' | 'ajustements' | 'avaries';
 const KIND_ACTIONS: Record<Exclude<Kind, 'all'>, StockActivityLog['action'][]> = {
   chauffeurs: ['dispatch_driver', 'return_driver'],
   comptoir: ['dispatch_comptoir'],
+  casiers: ['case_add', 'case_remove'],
   ajustements: ['set_global'],
   avaries: ['declare_damaged', 'repair_damaged'],
 };
 /** Direction of each movement for the depot: out of the depot, back into it, or a correction. */
 const SIGN: Record<StockActivityLog['action'], '+' | '−' | '±'> = {
   dispatch_driver: '−', dispatch_comptoir: '−', return_driver: '+', set_global: '±', declare_damaged: '−', repair_damaged: '+',
+  case_add: '+', case_remove: '−',
 };
 const signed = (v: number | undefined, sign: '+' | '−' | '±') => {
   if (!v) return '';
@@ -53,7 +55,7 @@ export default function StockHistory({ company }: { company: CompanyFilter }) {
         <div className="flex flex-wrap items-center gap-3 border-b border-slate-100 px-5 py-3">
           <input type="date" value={day} max={localDay()} onChange={(e) => e.target.value && setDay(e.target.value)} aria-label="Jour" className={inputClass} />
           <Segmented<Kind> label="Type de mouvement" value={kind} onChange={setKind} options={[
-            { id: 'all', label: 'Tout' }, { id: 'chauffeurs', label: 'Chauffeurs' }, { id: 'comptoir', label: 'Comptoir' },
+            { id: 'all', label: 'Tout' }, { id: 'chauffeurs', label: 'Chauffeurs' }, { id: 'comptoir', label: 'Comptoir' }, { id: 'casiers', label: 'Casiers' },
             { id: 'ajustements', label: 'Ajustements' }, { id: 'avaries', label: 'Avaries' },
           ]} />
         </div>

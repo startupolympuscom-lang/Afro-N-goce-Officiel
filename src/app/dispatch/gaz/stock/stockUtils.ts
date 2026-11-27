@@ -46,6 +46,8 @@ export const ACTION_LABELS: Record<StockActivityLog['action'], string> = {
   return_driver: 'Retour chauffeur validé',
   declare_damaged: 'Bouteilles avariées',
   repair_damaged: 'Remise en service',
+  case_add: 'Casier rempli (scan)',
+  case_remove: 'Casier vidé (scan)',
 };
 
 export const quantityText = (a: Pick<StockActivityLog, 'quantityFull' | 'quantityEmpty' | 'quantityDamaged'>) => {

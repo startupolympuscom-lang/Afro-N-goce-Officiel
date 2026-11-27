@@ -2,7 +2,12 @@ import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import { postgresStorage } from '../lib/postgresStorage';
 import { initialClients } from '../data/initialClients';
-import { COMPANY_IDS, DEFAULT_COMPANY, type CompanyId } from '../lib/dispatchCompanies';
+import { nanoid } from 'nanoid';
+import { COMPANY_IDS, DEFAULT_COMPANY, companyOf, type CompanyId } from '../lib/dispatchCompanies';
+import {
+  CASE_CAPACITY, caseIndex, enforceCaseStock, freeSlots, globalQuantity, newBarcode, placedTotals, repackCases,
+  type StockCase, type StorageSection, type Warehouse,
+} from '../lib/warehouse';
 
 export type { CompanyId } from '../lib/dispatchCompanies';
 
@@ -199,7 +204,7 @@ export interface GlobalStockHistoryItem {
 export interface StockActivityLog {
   id: string;
   date: string;
-  action: 'set_global' | 'dispatch_driver' | 'dispatch_comptoir' | 'return_driver' | 'declare_damaged' | 'repair_damaged';
+  action: 'set_global' | 'dispatch_driver' | 'dispatch_comptoir' | 'return_driver' | 'declare_damaged' | 'repair_damaged' | 'case_add' | 'case_remove';
   company: CompanyId;
   brandId?: string;
   category?: string;
@@ -377,6 +382,10 @@ interface DispatchGazState {
   factureRequests?: FactureRequest[];
   standardCalls: StandardCall[];
   stockActivities: StockActivityLog[];
+  /** Warehouses, their storage zones and barcoded cases (see lib/warehouse). */
+  warehouses: Warehouse[];
+  storageSections: StorageSection[];
+  stockCases: StockCase[];
   gpsError: string | null;
 
   // Actions
@@ -437,6 +446,24 @@ interface DispatchGazState {
   updateGPLConfig: (config: GPLConfig) => void;
   addStockActivity: (activity: Omit<StockActivityLog, 'id' | 'date'>) => void;
 
+  addWarehouse: (warehouse: Warehouse) => void;
+  updateWarehouse: (id: string, patch: Partial<Warehouse>) => void;
+  /** Removes the warehouse, its zones and cases; the bottles stay in the global stock (hors casiers). */
+  deleteWarehouse: (id: string) => void;
+  addStorageSection: (section: StorageSection) => void;
+  updateStorageSection: (id: string, patch: Partial<StorageSection>) => void;
+  deleteStorageSection: (id: string) => void;
+  /** Creates up to `count` empty cases with a new barcode in the free places of a zone. */
+  addStockCases: (sectionId: string, count: number) => StockCase[];
+  /** Removes a case; its bottles stay in the global stock (hors casiers) and the cases above move down. */
+  deleteStockCase: (id: string) => void;
+  /**
+   * Adds (delta > 0) or removes bottles from a case after scanning it.
+   * Added bottles come first from those at the depot outside cases; the rest enter the global stock.
+   * Removed bottles leave the global stock unless `leaveDepot` is false (they stay hors casiers).
+   */
+  moveCaseBottles: (caseId: string, delta: number, leaveDepot?: boolean) => { ok: boolean; message?: string; globalDelta: number; fromUnplaced: number };
+
   updateTruckLocation: (location: TruckLocation) => void;
   addLocationHistoryItem: (item: Omit<LocationHistoryItem, 'id'>) => void;
   
@@ -469,7 +496,7 @@ export function fillStockRows(rows: GlobalStockItem[] = [], brands: GazBrand[] =
 
 export const useDispatchGazStore = create<DispatchGazState>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       drivers: [
         { id: '2', nom: 'Chauffeur', prenom: 'Test', email: 'driver@afronegoce.ma', phone: '0600000000', status: 'actif' as const, company: 'afro_negoce' },
         { id: '3', nom: 'El Amrani', prenom: 'Yassine', email: 'yassine@chakirine.ma', phone: '0611223344', status: 'actif' as const, company: 'chakirine_gaz' },
@@ -531,6 +558,9 @@ export const useDispatchGazStore = create<DispatchGazState>()(
       ] as GlobalStockItem[],
       globalStockHistory: [],
       stockActivities: [],
+      warehouses: [],
+      storageSections: [],
+      stockCases: [],
       comptoirStock: [
         { brandId: 'b1', category: '3Kg', full: 20, empty: 10, company: 'afro_negoce' },
         { brandId: 'b1', category: '12Kg', full: 40, empty: 15, company: 'afro_negoce' },
@@ -1089,8 +1119,104 @@ export const useDispatchGazStore = create<DispatchGazState>()(
       })),
       setSortieCaisseLimit: (limit) => set({ sortieCaisseLimit: limit }),
       addStockActivity: (activity) => set((state) => ({
-        stockActivities: [{ ...activity, id: Date.now().toString(), date: new Date().toISOString() }, ...(state.stockActivities || [])]
+        stockActivities: [{ ...activity, id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, date: new Date().toISOString() }, ...(state.stockActivities || [])]
       })),
+
+      addWarehouse: (warehouse) => set((state) => ({ warehouses: [...(state.warehouses || []), warehouse] })),
+      updateWarehouse: (id, patch) => set((state) => {
+        const warehouses = state.warehouses.map((w) => (w.id === id ? { ...w, ...patch } : w));
+        const wh = warehouses.find((w) => w.id === id);
+        let stockCases = state.stockCases;
+        if (wh && (patch.caseLength !== undefined || patch.caseWidth !== undefined)) {
+          state.storageSections.filter((s) => s.warehouseId === id).forEach((s) => { stockCases = repackCases(s, wh, stockCases); });
+        }
+        return { warehouses, stockCases };
+      }),
+      deleteWarehouse: (id) => set((state) => {
+        const sectionIds = new Set(state.storageSections.filter((s) => s.warehouseId === id).map((s) => s.id));
+        return {
+          warehouses: state.warehouses.filter((w) => w.id !== id),
+          storageSections: state.storageSections.filter((s) => !sectionIds.has(s.id)),
+          stockCases: state.stockCases.filter((c) => !sectionIds.has(c.sectionId)),
+        };
+      }),
+      addStorageSection: (section) => set((state) => ({ storageSections: [...(state.storageSections || []), section] })),
+      updateStorageSection: (id, patch) => set((state) => {
+        const storageSections = state.storageSections.map((s) => (s.id === id ? { ...s, ...patch } : s));
+        const section = storageSections.find((s) => s.id === id);
+        const wh = section && state.warehouses.find((w) => w.id === section.warehouseId);
+        return { storageSections, stockCases: section && wh ? repackCases(section, wh, state.stockCases) : state.stockCases };
+      }),
+      deleteStorageSection: (id) => set((state) => ({
+        storageSections: state.storageSections.filter((s) => s.id !== id),
+        stockCases: state.stockCases.filter((c) => c.sectionId !== id),
+      })),
+      addStockCases: (sectionId, count) => {
+        const state = get();
+        const section = state.storageSections.find((s) => s.id === sectionId);
+        const wh = section && state.warehouses.find((w) => w.id === section.warehouseId);
+        if (!section || !wh || count <= 0) return [];
+        const taken = new Set(state.stockCases.map((c) => c.barcode));
+        const now = new Date().toISOString();
+        const created: StockCase[] = freeSlots(section, wh, state.stockCases).slice(0, Math.floor(count)).map((slot) => ({
+          id: nanoid(), barcode: newBarcode(companyOf(wh.company), taken), sectionId, stack: slot.stack, level: slot.level, quantity: 0, updatedAt: now,
+        }));
+        if (created.length) set({ stockCases: [...state.stockCases, ...created] });
+        return created;
+      },
+      deleteStockCase: (id) => set((state) => {
+        const removed = state.stockCases.find((c) => c.id === id);
+        if (!removed) return state;
+        return {
+          stockCases: state.stockCases
+            .filter((c) => c.id !== id)
+            .map((c) => (c.sectionId === removed.sectionId && c.stack === removed.stack && c.level > removed.level ? { ...c, level: c.level - 1 } : c)),
+        };
+      }),
+      moveCaseBottles: (caseId, delta, leaveDepot = true) => {
+        const state = get();
+        const fail = (message: string) => ({ ok: false, message, globalDelta: 0, fromUnplaced: 0 });
+        const c = state.stockCases.find((x) => x.id === caseId);
+        if (!c) return fail('Casier introuvable.');
+        delta = Math.round(delta);
+        if (!delta) return fail('Saisissez une quantité.');
+        const info = caseIndex(state).get(c.sectionId);
+        if (!info) return fail("Ce casier n'est rattaché à aucune zone de stockage.");
+        const next = c.quantity + delta;
+        if (next < 0 || next > CASE_CAPACITY) return fail(`Un casier contient entre 0 et ${CASE_CAPACITY} bouteilles (actuellement ${c.quantity}).`);
+        const { section, warehouse } = info;
+        const company = companyOf(warehouse.company);
+        const field = section.state === 'full' ? 'full' : 'empty';
+        const unplaced = Math.max(0, globalQuantity(state.globalStock, company, section.brandId, section.category, section.state) - (placedTotals(state).get(info.key) || 0));
+        const fromUnplaced = delta > 0 ? Math.min(delta, unplaced) : 0;
+        const globalDelta = delta > 0 ? delta - fromUnplaced : leaveDepot ? delta : 0;
+
+        let globalStock = state.globalStock;
+        if (globalDelta) {
+          let found = false;
+          globalStock = state.globalStock.map((g) => {
+            if (found || g.brandId !== section.brandId || g.category !== section.category || companyOf(g.company) !== company) return g;
+            found = true;
+            return { ...g, [field]: Math.max(0, g[field] + globalDelta) };
+          });
+          if (!found) globalStock = [...globalStock, { brandId: section.brandId, category: section.category, full: field === 'full' ? Math.max(0, globalDelta) : 0, empty: field === 'empty' ? Math.max(0, globalDelta) : 0, company }];
+        }
+        const now = new Date().toISOString();
+        const detail = delta > 0
+          ? `Casier ${c.barcode} (zone ${section.name}) : +${delta}${fromUnplaced ? `, dont ${fromUnplaced} rangée(s) depuis hors casiers` : ''}`
+          : `Casier ${c.barcode} (zone ${section.name}) : -${-delta}, ${leaveDepot ? 'sorties du dépôt' : 'laissées au dépôt hors casier'}`;
+        const activity: StockActivityLog = {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, date: now, action: delta > 0 ? 'case_add' : 'case_remove', company,
+          brandId: section.brandId, category: section.category, description: detail,
+          ...(globalDelta ? { [field === 'full' ? 'quantityFull' : 'quantityEmpty']: Math.abs(globalDelta) } : {}),
+        };
+        set({
+          globalStock,
+          stockCases: state.stockCases.map((x) => (x.id === caseId ? { ...x, quantity: next, updatedAt: now } : x)),
+          stockActivities: [activity, ...(state.stockActivities || [])],
+        });
+        return { ok: true, globalDelta, fromUnplaced };
+      },
       resetData: () => set((state) => {
         const newGlobalStock = state.globalStock.map(gs => ({
           ...gs,
@@ -1134,3 +1260,11 @@ export const useDispatchGazStore = create<DispatchGazState>()(
     }
   )
 );
+
+/** Cases never hold more bottles than the global stock, whatever changed it (loading, returns, inventory, another device). */
+useDispatchGazStore.subscribe((state, prev) => {
+  if (state.globalStock === prev.globalStock && state.stockCases === prev.stockCases && state.storageSections === prev.storageSections && state.warehouses === prev.warehouses) return;
+  const data = { warehouses: state.warehouses || [], storageSections: state.storageSections || [], stockCases: state.stockCases || [] };
+  const fixed = enforceCaseStock(data, state.globalStock || []);
+  if (fixed !== data.stockCases) useDispatchGazStore.setState({ stockCases: fixed });
+});
