@@ -3,7 +3,8 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RotateCcw, ArrowDownToLine } from 'lucide-react';
 import { useDispatchGazStore } from '../../../../../stores/useDispatchGazStore';
-import { CASE_CAPACITY, CASE_HEIGHT, STATE_LABEL, bounds, fillColor, stackCell } from '../../../../../lib/warehouse';
+import { CASE_CAPACITY, CASE_HEIGHT, STATE_LABEL, bounds, fillColor, sectionCompany, stackCell } from '../../../../../lib/warehouse';
+import { getCompany } from '../../../../../lib/dispatchCompanies';
 import { buttonSecondary } from '../../../../../components/dispatch/DispatchUI';
 import { useWarehouse } from './stats';
 
@@ -165,7 +166,7 @@ export default function Warehouse3D({ warehouseId, onPickCase }: { warehouseId: 
         lines.position.copy(mesh.position);
         c.content.add(lines);
       });
-      const tag = label(`${s.name} · ${brandName(s.brandId)} ${s.category}`, `${st.bottles} / ${st.capacity} ${STATE_LABEL[s.state]} · ${Math.round(st.fill * 100)} %`);
+      const tag = label(`${s.name} · ${getCompany(sectionCompany(s, wh)).short} · ${brandName(s.brandId)} ${s.category}`, `${st.bottles} / ${st.capacity} ${STATE_LABEL[s.state]} · ${Math.round(st.fill * 100)} %`);
       const tw = Math.max(3, Math.min(8, s.w * 1.1));
       tag.scale.set(tw, tw / 4, 1);
       tag.position.set(s.x + s.w / 2, s.stackHeight * CASE_HEIGHT + tw / 8 + 0.4, s.y + s.h / 2);

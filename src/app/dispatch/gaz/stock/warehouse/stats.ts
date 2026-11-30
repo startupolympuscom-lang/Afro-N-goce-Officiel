@@ -1,9 +1,9 @@
 import { useMemo } from 'react';
 import { useDispatchGazStore } from '../../../../../stores/useDispatchGazStore';
-import { companyOf } from '../../../../../lib/dispatchCompanies';
+import { DISPATCH_COMPANIES, companyOf, type CompanyId } from '../../../../../lib/dispatchCompanies';
 import {
-  CASE_CAPACITY, globalQuantity, placedTotals, sectionGrid, stockKey,
-  type BottleState, type StockCase, type StorageSection, type Warehouse,
+  BOTTLE_STATES, CASE_CAPACITY, globalQuantity, placedTotals, sectionCompany, sectionGrid, stockKey,
+  type StockCase, type StorageSection, type Warehouse,
 } from '../../../../../lib/warehouse';
 
 export interface SectionStats {
@@ -38,16 +38,20 @@ export function useWarehouse(warehouseId?: string) {
     const stats = sections.map((s) => sectionStats(s, warehouse, stockCases));
     const totals = stats.reduce((t, s) => ({ bottles: t.bottles + s.bottles, capacity: t.capacity + s.capacity, cases: t.cases + s.cases.length, slots: t.slots + s.slots }), { bottles: 0, capacity: 0, cases: 0, slots: 0 });
 
+    // Companies that keep stock here (each zone belongs to one company).
+    const present = new Set<CompanyId>(sections.map((s) => sectionCompany(s, warehouse)));
+    if (!present.size && warehouse.company) present.add(companyOf(warehouse.company));
+    const companies = DISPATCH_COMPANIES.map((c) => c.id).filter((c) => present.has(c));
+
     // Reconciliation with the global stock, company wide (a company can have several warehouses).
-    const company = companyOf(warehouse.company);
     const placed = placedTotals({ warehouses, storageSections, stockCases });
     const products = brands.flatMap((b) => b.categories.map((category) => ({ brandId: b.id, brandName: b.name, category })));
-    const reconciliation = products.flatMap((p) => (['full', 'empty'] as BottleState[]).map((state) => {
+    const reconciliation = companies.flatMap((company) => products.flatMap((p) => BOTTLE_STATES.map((state) => {
       const global = globalQuantity(globalStock, company, p.brandId, p.category, state);
       const inCases = placed.get(stockKey(company, p.brandId, p.category, state)) || 0;
-      return { ...p, state, global, inCases, outside: Math.max(0, global - inCases) };
-    })).filter((r) => r.global > 0 || r.inCases > 0);
-    return { warehouse, sections, stats, totals, reconciliation, fill: totals.capacity ? totals.bottles / totals.capacity : 0 };
+      return { ...p, company, state, global, inCases, outside: Math.max(0, global - inCases) };
+    }))).filter((r) => r.global > 0 || r.inCases > 0);
+    return { warehouse, sections, stats, totals, reconciliation, companies, fill: totals.capacity ? totals.bottles / totals.capacity : 0 };
   }, [warehouses, storageSections, stockCases, globalStock, brands, warehouseId]);
 }
 

@@ -20,13 +20,15 @@ export const DEFAULT_CASE_WIDTH = 1.2;
 /** Height of one case in the 3D view (metres). */
 export const CASE_HEIGHT = 1;
 
-export type BottleState = 'full' | 'empty';
+export type BottleState = 'full' | 'empty' | 'damaged';
+export const BOTTLE_STATES: BottleState[] = ['full', 'empty', 'damaged'];
 export interface PlanPoint { x: number; y: number }
 export interface LatLng { lat: number; lng: number }
 
 export interface Warehouse {
   id: string;
-  company: CompanyId;
+  /** Former single owner. A warehouse can now be shared: each zone says which company it belongs to. */
+  company?: CompanyId;
   name: string;
   /** Pin on the map; origin of the plan. */
   location?: LatLng;
@@ -42,6 +44,8 @@ export interface Warehouse {
 export interface StorageSection {
   id: string;
   warehouseId: string;
+  /** Company whose stock is kept in this zone (falls back to the warehouse's former owner). */
+  company?: CompanyId;
   name: string;
   brandId: string;
   category: string;
@@ -114,7 +118,7 @@ export function pointInPolygon(p: PlanPoint, poly: PlanPoint[]) {
   return inside;
 }
 
-type Rect = { x: number; y: number; w: number; h: number };
+export type Rect = { x: number; y: number; w: number; h: number };
 const EPS = 0.01;
 
 /** Rectangle fully inside the footprint (corners and edge midpoints inside, no wall corner poking in). */
@@ -125,6 +129,16 @@ export function rectInPolygon(r: Rect, poly: PlanPoint[]) {
   for (const fx of [0, 0.5, 1]) for (const fy of [0, 0.5, 1]) probes.push({ x: shrink.x + fx * shrink.w, y: shrink.y + fy * shrink.h });
   if (!probes.every((p) => pointInPolygon(p, poly))) return false;
   return !poly.some((v) => v.x > r.x + EPS && v.x < r.x + r.w - EPS && v.y > r.y + EPS && v.y < r.y + r.h - EPS);
+}
+
+/** Rectangle from a first corner to the opposite one, sized to whole cases (at least one). */
+export function snapRect(a: PlanPoint, b: PlanPoint, w: Pick<Warehouse, 'caseLength' | 'caseWidth'>, round: 'nearest' | 'down' = 'nearest'): Rect {
+  const r = round === 'down' ? Math.floor : Math.round;
+  const cols = Math.max(1, r(Math.abs(b.x - a.x) / w.caseLength + 1e-6));
+  const rows = Math.max(1, r(Math.abs(b.y - a.y) / w.caseWidth + 1e-6));
+  const width = cols * w.caseLength; const height = rows * w.caseWidth;
+  const r2 = (v: number) => Math.round(v * 100) / 100;
+  return { x: r2(b.x >= a.x ? a.x : a.x - width), y: r2(b.y >= a.y ? a.y : a.y - height), w: r2(width), h: r2(height) };
 }
 
 export const rectsOverlap = (a: Rect, b: Rect) =>
@@ -176,13 +190,17 @@ export function repackCases(section: StorageSection, wh: Warehouse, cases: Stock
 
 export const stockKey = (company: CompanyId, brandId: string, category: string, state: BottleState) => `${company}|${brandId}|${category}|${state}`;
 
+export const sectionCompany = (s: Pick<StorageSection, 'company'>, w?: Pick<Warehouse, 'company'>) => companyOf(s.company ?? w?.company);
+
 /** Index of each case's product, state and company through its section and warehouse. */
 export function caseIndex({ warehouses, storageSections }: Pick<WarehouseData, 'warehouses' | 'storageSections'>) {
   const wh = new Map(warehouses.map((w) => [w.id, w]));
-  const sec = new Map<string, { section: StorageSection; warehouse: Warehouse; key: string }>();
+  const sec = new Map<string, { section: StorageSection; warehouse: Warehouse; company: CompanyId; key: string }>();
   storageSections.forEach((s) => {
     const w = wh.get(s.warehouseId);
-    if (w) sec.set(s.id, { section: s, warehouse: w, key: stockKey(companyOf(w.company), s.brandId, s.category, s.state) });
+    if (!w) return;
+    const company = sectionCompany(s, w);
+    sec.set(s.id, { section: s, warehouse: w, company, key: stockKey(company, s.brandId, s.category, s.state) });
   });
   return sec;
 }
@@ -196,7 +214,7 @@ export function placedTotals(data: WarehouseData) {
 
 export function globalQuantity(globalStock: GlobalStockItem[], company: CompanyId, brandId: string, category: string, state: BottleState) {
   const g = globalStock.find((x) => x.brandId === brandId && x.category === category && companyOf(x.company) === company);
-  return state === 'full' ? g?.full || 0 : g?.empty || 0;
+  return state === 'full' ? g?.full || 0 : state === 'empty' ? g?.empty || 0 : g?.damaged || 0;
 }
 
 /**
@@ -265,7 +283,21 @@ const mix = (a: string, b: string, t: number) => {
   const pb = [1, 3, 5].map((i) => parseInt(b.slice(i, i + 2), 16));
   return `#${pa.map((v, i) => Math.round(v + (pb[i] - v) * t).toString(16).padStart(2, '0')).join('')}`;
 };
-/** Sequential ramp: full bottles in blue, empties in orange. */
-export const RAMPS: Record<BottleState, [string, string]> = { full: ['#e3eefb', '#1f5fae'], empty: ['#fdebe0', '#c2531f'] };
+/** Sequential ramp per state: full bottles in blue, empties in orange, damaged in red. */
+export const RAMPS: Record<BottleState, [string, string]> = { full: ['#e3eefb', '#1f5fae'], empty: ['#fdebe0', '#c2531f'], damaged: ['#fbe5e5', '#b3261e'] };
 export const fillColor = (state: BottleState, fraction: number) => mix(RAMPS[state][0], RAMPS[state][1], Math.max(0, Math.min(1, fraction)));
-export const STATE_LABEL: Record<BottleState, string> = { full: 'pleines', empty: 'vides' };
+export const STATE_LABEL: Record<BottleState, string> = { full: 'pleines', empty: 'vides', damaged: 'avariées' };
+export const STATE_TITLE: Record<BottleState, string> = { full: 'Pleines', empty: 'Vides', damaged: 'Avariées' };
+
+// ---------------------------------------------------------------- satellite tiles (Web Mercator)
+
+export const lngToTileX = (lng: number, z: number) => ((lng + 180) / 360) * 2 ** z;
+export const latToTileY = (lat: number, z: number) => {
+  const r = (lat * Math.PI) / 180;
+  return ((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * 2 ** z;
+};
+export const tileXToLng = (x: number, z: number) => (x / 2 ** z) * 360 - 180;
+export const tileYToLat = (y: number, z: number) => (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / 2 ** z))) * 180) / Math.PI;
+/** Esri World Imagery; `blankTile=false` answers 404 where no imagery exists instead of a "Map data not yet available" image. */
+export const IMAGERY_URL = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}?blankTile=false';
+export const imageryTile = (x: number, y: number, z: number) => IMAGERY_URL.replace('{z}', String(z)).replace('{y}', String(y)).replace('{x}', String(x));

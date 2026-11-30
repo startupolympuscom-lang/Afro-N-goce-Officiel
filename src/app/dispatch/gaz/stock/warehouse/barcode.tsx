@@ -3,7 +3,7 @@ import JsBarcode from 'jsbarcode';
 import { jsPDF } from 'jspdf';
 import type { GazBrand } from '../../../../../stores/useDispatchGazStore';
 import { companyName } from '../../../../../lib/dispatchCompanies';
-import { CASE_CAPACITY, STATE_LABEL, positionLabel, type StockCase, type StorageSection, type Warehouse } from '../../../../../lib/warehouse';
+import { CASE_CAPACITY, STATE_LABEL, positionLabel, sectionCompany, type StockCase, type StorageSection, type Warehouse } from '../../../../../lib/warehouse';
 
 /** Code 128 modules ("1" = bar) for a text, computed by JsBarcode without any DOM. */
 export function code128Modules(text: string): string {
@@ -54,7 +54,7 @@ export function printCaseLabels(cases: StockCase[], sections: StorageSection[], 
     doc.setFont('helvetica', 'bold'); doc.setFontSize(8); doc.setTextColor(20);
     doc.text(`${brandName(section.brandId)} ${section.category} - ${STATE_LABEL[section.state]}`, x + 4, y + 5.5);
     doc.setFont('helvetica', 'normal'); doc.setFontSize(6.5); doc.setTextColor(90);
-    doc.text(`${companyName(wh.company)} - ${wh.name}`, x + 4, y + 9);
+    doc.text(`${companyName(sectionCompany(section, wh))} - ${wh.name}`, x + 4, y + 9);
     doc.text(`${positionLabel(section, c)} - ${CASE_CAPACITY} bouteilles max.`, x + 4, y + 12);
     const modules = code128Modules(c.barcode);
     const bw = Math.min(0.4, (w - 10) / modules.length);

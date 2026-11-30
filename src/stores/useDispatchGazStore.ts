@@ -5,7 +5,7 @@ import { initialClients } from '../data/initialClients';
 import { nanoid } from 'nanoid';
 import { COMPANY_IDS, DEFAULT_COMPANY, companyOf, type CompanyId } from '../lib/dispatchCompanies';
 import {
-  CASE_CAPACITY, caseIndex, enforceCaseStock, freeSlots, globalQuantity, newBarcode, placedTotals, repackCases,
+  CASE_CAPACITY, caseIndex, enforceCaseStock, freeSlots, globalQuantity, newBarcode, placedTotals, repackCases, sectionCompany,
   type StockCase, type StorageSection, type Warehouse,
 } from '../lib/warehouse';
 
@@ -1159,7 +1159,7 @@ export const useDispatchGazStore = create<DispatchGazState>()(
         const taken = new Set(state.stockCases.map((c) => c.barcode));
         const now = new Date().toISOString();
         const created: StockCase[] = freeSlots(section, wh, state.stockCases).slice(0, Math.floor(count)).map((slot) => ({
-          id: nanoid(), barcode: newBarcode(companyOf(wh.company), taken), sectionId, stack: slot.stack, level: slot.level, quantity: 0, updatedAt: now,
+          id: nanoid(), barcode: newBarcode(sectionCompany(section, wh), taken), sectionId, stack: slot.stack, level: slot.level, quantity: 0, updatedAt: now,
         }));
         if (created.length) set({ stockCases: [...state.stockCases, ...created] });
         return created;
@@ -1184,9 +1184,8 @@ export const useDispatchGazStore = create<DispatchGazState>()(
         if (!info) return fail("Ce casier n'est rattaché à aucune zone de stockage.");
         const next = c.quantity + delta;
         if (next < 0 || next > CASE_CAPACITY) return fail(`Un casier contient entre 0 et ${CASE_CAPACITY} bouteilles (actuellement ${c.quantity}).`);
-        const { section, warehouse } = info;
-        const company = companyOf(warehouse.company);
-        const field = section.state === 'full' ? 'full' : 'empty';
+        const { section, company } = info;
+        const field = section.state;
         const unplaced = Math.max(0, globalQuantity(state.globalStock, company, section.brandId, section.category, section.state) - (placedTotals(state).get(info.key) || 0));
         const fromUnplaced = delta > 0 ? Math.min(delta, unplaced) : 0;
         const globalDelta = delta > 0 ? delta - fromUnplaced : leaveDepot ? delta : 0;
@@ -1197,9 +1196,9 @@ export const useDispatchGazStore = create<DispatchGazState>()(
           globalStock = state.globalStock.map((g) => {
             if (found || g.brandId !== section.brandId || g.category !== section.category || companyOf(g.company) !== company) return g;
             found = true;
-            return { ...g, [field]: Math.max(0, g[field] + globalDelta) };
+            return { ...g, [field]: Math.max(0, (g[field] || 0) + globalDelta) };
           });
-          if (!found) globalStock = [...globalStock, { brandId: section.brandId, category: section.category, full: field === 'full' ? Math.max(0, globalDelta) : 0, empty: field === 'empty' ? Math.max(0, globalDelta) : 0, company }];
+          if (!found) globalStock = [...globalStock, { brandId: section.brandId, category: section.category, full: field === 'full' ? Math.max(0, globalDelta) : 0, empty: field === 'empty' ? Math.max(0, globalDelta) : 0, damaged: field === 'damaged' ? Math.max(0, globalDelta) : 0, company }];
         }
         const now = new Date().toISOString();
         const detail = delta > 0
@@ -1208,7 +1207,7 @@ export const useDispatchGazStore = create<DispatchGazState>()(
         const activity: StockActivityLog = {
           id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, date: now, action: delta > 0 ? 'case_add' : 'case_remove', company,
           brandId: section.brandId, category: section.category, description: detail,
-          ...(globalDelta ? { [field === 'full' ? 'quantityFull' : 'quantityEmpty']: Math.abs(globalDelta) } : {}),
+          ...(globalDelta ? { [field === 'full' ? 'quantityFull' : field === 'empty' ? 'quantityEmpty' : 'quantityDamaged']: Math.abs(globalDelta) } : {}),
         };
         set({
           globalStock,

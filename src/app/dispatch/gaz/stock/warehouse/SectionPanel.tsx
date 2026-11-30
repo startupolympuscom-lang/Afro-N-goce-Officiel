@@ -2,7 +2,9 @@ import React, { useState } from 'react';
 import { Printer, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { useDispatchGazStore } from '../../../../../stores/useDispatchGazStore';
-import { CASE_CAPACITY, MAX_STACK, STATE_LABEL, fillColor, sectionGrid, type BottleState } from '../../../../../lib/warehouse';
+import { CASE_CAPACITY, STATE_LABEL, fillColor, sectionCompany, sectionGrid } from '../../../../../lib/warehouse';
+import { getCompany } from '../../../../../lib/dispatchCompanies';
+import { ZoneFields } from './ZoneForm';
 import { NumberField, buttonPrimary, buttonSecondary, inputClass, nf } from '../../../../../components/dispatch/DispatchUI';
 import { pctText, useWarehouse } from './stats';
 import { validPlacement } from './FloorPlan';
@@ -41,13 +43,13 @@ export default function SectionPanel({ warehouseId, sectionId, stack, editing, o
       action: { label: 'Imprimer les étiquettes', onClick: () => printCaseLabels(created, data.sections, [wh], brands, `etiquettes-zone-${s.name}.pdf`) },
     });
   };
-  const products = brands.flatMap((b) => b.categories.map((c) => ({ key: `${b.id}|${c}`, label: `${b.name} ${c}` })));
+  const company = getCompany(sectionCompany(s, wh));
 
   return (
     <div className="space-y-4 rounded-xl bg-white p-4 ring-1 ring-slate-200">
       <div className="flex items-start justify-between gap-2">
         <div>
-          <p className="text-xs font-medium text-slate-500">Zone {s.name}</p>
+          <p className="flex items-center gap-1.5 text-xs font-medium text-slate-500"><span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: company.color }} />Zone {s.name} · {company.name}</p>
           <p className="text-base font-semibold text-slate-900">{brandName(s.brandId)} {s.category} · {STATE_LABEL[s.state]}</p>
         </div>
         <button type="button" onClick={onClose} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700" aria-label="Fermer la zone"><X className="h-4 w-4" /></button>
@@ -61,21 +63,15 @@ export default function SectionPanel({ warehouseId, sectionId, stack, editing, o
 
       {editing && (
         <div className="grid grid-cols-2 gap-3 border-t border-slate-100 pt-3">
-          <label className="col-span-2 block text-xs font-medium text-slate-500">Produit
-            <select value={`${s.brandId}|${s.category}`} disabled={filled} onChange={(e) => { const [brandId, category] = e.target.value.split('|'); updateStorageSection(s.id, { brandId, category }); }} className={`${inputClass} mt-1 block w-full`}>
-              {products.map((p) => <option key={p.key} value={p.key}>{p.label}</option>)}
-            </select>
-          </label>
-          <label className="block text-xs font-medium text-slate-500">Bouteilles
-            <select value={s.state} disabled={filled} onChange={(e) => updateStorageSection(s.id, { state: e.target.value as BottleState })} className={`${inputClass} mt-1 block w-full`}>
-              <option value="full">Pleines</option><option value="empty">Vides</option>
-            </select>
-          </label>
-          <label className="block text-xs font-medium text-slate-500">Casiers empilés
-            <select value={s.stackHeight} onChange={(e) => setHeight(Number(e.target.value))} className={`${inputClass} mt-1 block w-full`}>
-              {Array.from({ length: MAX_STACK }, (_, i) => i + 1).map((h) => <option key={h} value={h}>{h}</option>)}
-            </select>
-          </label>
+          <div className="col-span-2">
+            <ZoneFields disabled={filled}
+              value={{ company: sectionCompany(s, wh), state: s.state, productKey: `${s.brandId}|${s.category}`, stackHeight: s.stackHeight }}
+              onChange={(v) => {
+                if (v.stackHeight !== s.stackHeight) { setHeight(v.stackHeight); return; }
+                const [brandId, category] = v.productKey.split('|');
+                updateStorageSection(s.id, { company: v.company, state: v.state, brandId, category });
+              }} />
+          </div>
           <label className="block text-xs font-medium text-slate-500">Piles en longueur
             <NumberField value={st.cols} min={1} onChange={(v) => v >= 1 && resize(Math.round(v), st.rows)} className="mt-1 block w-full" />
           </label>
@@ -85,7 +81,7 @@ export default function SectionPanel({ warehouseId, sectionId, stack, editing, o
           <label className="block text-xs font-medium text-slate-500">Nom
             <input value={s.name} maxLength={6} onChange={(e) => e.target.value.trim() && updateStorageSection(s.id, { name: e.target.value.trim().toUpperCase() })} className={`${inputClass} mt-1 block w-full uppercase`} />
           </label>
-          <p className="col-span-2 text-xs text-slate-500">{(s.w).toLocaleString('fr-FR')} m × {(s.h).toLocaleString('fr-FR')} m{filled ? ' · videz les casiers pour changer de produit.' : ''}</p>
+          <p className="col-span-2 text-xs text-slate-500">{(s.w).toLocaleString('fr-FR')} m × {(s.h).toLocaleString('fr-FR')} m{filled ? ' · videz les casiers pour changer de société, d’état ou de produit.' : ''}</p>
         </div>
       )}
 

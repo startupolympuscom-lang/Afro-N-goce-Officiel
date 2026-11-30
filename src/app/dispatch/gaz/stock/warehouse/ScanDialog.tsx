@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Camera, CameraOff, Minus, Plus, ScanBarcode } from 'lucide-react';
 import { toast } from 'sonner';
 import { useDispatchGazStore } from '../../../../../stores/useDispatchGazStore';
-import { companyOf, getCompany } from '../../../../../lib/dispatchCompanies';
+import { getCompany } from '../../../../../lib/dispatchCompanies';
 import { CASE_CAPACITY, STATE_LABEL, caseIndex, fillColor, globalQuantity, placedTotals, positionLabel } from '../../../../../lib/warehouse';
 import { Modal, NumberField, Segmented, buttonPrimary, buttonSecondary, inputClass, nf } from '../../../../../components/dispatch/DispatchUI';
 import { BarcodeSvg } from './barcode';
@@ -75,7 +75,7 @@ export default function ScanDialog({ initialCaseId, onClose }: { initialCaseId?:
   };
 
   const brandName = (id: string) => brands.find((b) => b.id === id)?.name || id;
-  const company = info ? companyOf(info.warehouse.company) : undefined;
+  const company = info?.company;
   const global = info && company ? globalQuantity(globalStock, company, info.section.brandId, info.section.category, info.section.state) : 0;
   const placed = info ? placedTotals(store).get(info.key) || 0 : 0;
   const outside = Math.max(0, global - placed);
