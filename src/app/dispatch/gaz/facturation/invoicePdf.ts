@@ -48,7 +48,7 @@ export const formatAmount = (value: number) => {
 };
 
 const letterheads = new Map<string, Promise<string>>();
-function loadLetterhead(url: string) {
+export function loadLetterhead(url: string) {
   const cached = letterheads.get(url);
   if (cached) return cached;
   const loading = fetch(url)
@@ -70,7 +70,7 @@ function loadLetterhead(url: string) {
   return loading;
 }
 
-function drawHeader(doc: jsPDF, issuer: InvoiceIssuer) {
+export function drawHeader(doc: jsPDF, issuer: InvoiceIssuer) {
   const width = PAGE_W - 2 * MARGIN_X;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(20);

@@ -12,6 +12,7 @@ const LandingPage = React.lazy(() => import('./app/LandingPage'));
 const HistoryPage = React.lazy(() => import('./app/HistoryPage'));
 const AfroDigitalPage = React.lazy(() => import('./app/AfroDigitalPage'));
 const LoginPage = React.lazy(() => import('./app/login/page'));
+const BonDeCommandeStatusPage = React.lazy(() => import('./app/BonDeCommandeStatusPage'));
 
 // CMS
 const CMSDashboardPage = React.lazy(() => import('./app/cms/page'));
@@ -105,6 +106,8 @@ export default function App() {
           <Route path="/ecom/admin" element={<EcomAdminPage />} />
           <Route path="/ecom/cart" element={<EcomCartPage />} />
           <Route path="/login" element={<LoginPage />} />
+          {/* Public status of a purchase order, opened from the QR code printed on it */}
+          <Route path="/bc/:token" element={<BonDeCommandeStatusPage />} />
           
           {/* CMS Routes */}
           <Route path="/cms" element={<CMSLayout />}>

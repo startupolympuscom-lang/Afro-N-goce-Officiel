@@ -1,10 +1,13 @@
 import React, { useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import SuppliersTab from './SuppliersTab';
 import { Plus, Trash2, Pencil, ImagePlus } from 'lucide-react';
 import { toast } from 'sonner';
 import { useDispatchGazStore, type GazBrand } from '../../../../stores/useDispatchGazStore';
 import { Card, EmptyState, Modal, PageHeader, Tabs, buttonPrimary, buttonSecondary, inputClass } from '../../../../components/dispatch/DispatchUI';
 
-type Tab = 'produits' | 'prix' | 'consigne' | 'donnees';
+type Tab = 'produits' | 'prix' | 'consigne' | 'fournisseurs' | 'donnees';
+const TABS: Tab[] = ['produits', 'prix', 'consigne', 'fournisseurs', 'donnees'];
 const RESET_CODE = 'delta alpha hotel india mike';
 const sortCats = (cats: string[]) => [...cats].sort((a, b) => (parseFloat(a) || 0) - (parseFloat(b) || 0) || a.localeCompare(b));
 
@@ -122,7 +125,8 @@ function BrandCard({ brand }: { brand: GazBrand }) {
 
 export default function DispatchSettingsPage() {
   const { brands, addBrand, zones, addZone, updateZone, deleteZone, prices, setPrice, commissions, setCommission, gplConfig, updateGPLConfig, clients, resetData } = useDispatchGazStore();
-  const [tab, setTab] = useState<Tab>('produits');
+  const [params] = useSearchParams();
+  const [tab, setTab] = useState<Tab>(() => (TABS.includes(params.get('tab') as Tab) ? (params.get('tab') as Tab) : 'produits'));
   const [brandName, setBrandName] = useState('');
   const [brandProducts, setBrandProducts] = useState('3Kg, 12Kg, 34Kg');
   const [zoneName, setZoneName] = useState('');
@@ -163,11 +167,12 @@ export default function DispatchSettingsPage() {
 
   return (
     <div className="mx-auto max-w-6xl space-y-5 p-4 md:p-8">
-      <PageHeader title="Paramètres GPL" subtitle="Marques, produits, prix de vente par zone, consigne et commissions. Chaque modification est enregistrée dès que vous quittez le champ." />
+      <PageHeader title="Paramètres GPL" subtitle="Marques, produits, prix de vente par zone, consigne, commissions et fournisseurs. Chaque modification est enregistrée dès que vous quittez le champ." />
       <Tabs<Tab> label="Sections des paramètres" value={tab} onChange={setTab} tabs={[
         { id: 'produits', label: 'Marques et produits' },
         { id: 'prix', label: 'Prix de vente', count: missingPrices },
         { id: 'consigne', label: 'Consigne et commissions' },
+        { id: 'fournisseurs', label: 'Fournisseurs' },
         { id: 'donnees', label: 'Réinitialisation' },
       ]} />
 
@@ -285,11 +290,13 @@ export default function DispatchSettingsPage() {
         </div>
       )}
 
+      {tab === 'fournisseurs' && <SuppliersTab />}
+
       {tab === 'donnees' && (
         <Card title="Remettre les compteurs à zéro" subtitle="À utiliser seulement pour repartir d'une page blanche (par exemple après une période de test).">
           <div className="space-y-3 p-5 text-sm text-slate-700">
             <p><strong className="text-slate-900">Effacé :</strong> ventes, dépenses, pointages, positions des camions, chargements chauffeurs et comptoir, stock (remis à 0), commandes, caisses et bulletins de paie.</p>
-            <p><strong className="text-slate-900">Conservé :</strong> clients, chauffeurs, convoyeurs, zones, marques, prix, consignes, commissions, ainsi que les entrepôts, leurs zones de stockage et les casiers (vidés, avec leurs codes-barres).</p>
+            <p><strong className="text-slate-900">Conservé :</strong> clients, chauffeurs, convoyeurs, zones, marques, prix, consignes, commissions, fournisseurs et prix d'achat, ainsi que les entrepôts, leurs zones de stockage et les casiers (vidés, avec leurs codes-barres).</p>
             <button type="button" onClick={() => { setCode(''); setReset('code'); }} className="inline-flex h-9 items-center rounded-lg bg-red-600 px-4 text-sm font-semibold text-white hover:bg-red-700">Réinitialiser les données…</button>
           </div>
         </Card>

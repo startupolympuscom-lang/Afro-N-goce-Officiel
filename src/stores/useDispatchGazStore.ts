@@ -141,6 +141,10 @@ export interface CaisseAlimentation {
   company?: CompanyId;
 }
 
+/** What is bought: gas to refill our bottles (the regular order) or new empty bottles (rare). */
+export type CommandeKind = 'gaz' | 'bouteille';
+
+/** One line of a purchase order (bon de commande). Lines of the same order share `bcNumber`. */
 export interface GazCommande {
   id: string;
   date: string;
@@ -150,14 +154,54 @@ export interface GazCommande {
   unitPrice: number;
   totalPrice: number;
   status: 'payé' | 'non payé';
+  /** Supplier id from Paramètres GPL (older orders hold the supplier's name, e.g. "Vivo Energy"). */
   supplierId: string;
+  /** Supplier name when the order was placed, as printed on the bon de commande. */
+  supplierName?: string;
+  /** Company placing the order (its letterhead is used on the bon de commande). */
   company?: CompanyId;
+  /** Missing on older orders, which were gas orders. */
+  kind?: CommandeKind;
+  /** Purchase order number, e.g. BC-AFR-2026-0004. */
+  bcNumber?: string;
+  deliveryDate?: string;
+  notes?: string;
+  /** Random code in the QR printed on the bon de commande (public status page /bc/:token). */
+  bcToken?: string;
+  /** The supplier's invoice for this order was received. */
+  invoiceReceived?: boolean;
+  invoiceRef?: string;
+  invoiceDate?: string;
+  paidAt?: string;
 }
 
 export interface GazCommandePrice {
   brandId: string;
   category: string;
   price: number;
+  /** Missing on older prices, which were gas prices. */
+  kind?: CommandeKind;
+}
+
+/** Gas supplier and the details printed on purchase orders. */
+export interface GazSupplier {
+  id: string;
+  name: string;
+  contact?: string;
+  phone?: string;
+  email?: string;
+  address?: string;
+  city?: string;
+  ice?: string;
+  rc?: string;
+  ifiscal?: string;
+  patente?: string;
+  /** Our customer number at this supplier, for each of our companies. */
+  clientCodes?: Partial<Record<CompanyId, string>>;
+  paymentTerms?: string;
+  /** Brands this supplier delivers (products offered in the order form). */
+  brandIds?: string[];
+  notes?: string;
 }
 
 export interface GazCommission {
@@ -378,6 +422,7 @@ interface DispatchGazState {
   gpsStatus: 'idle' | 'tracking' | 'error';
   commandePrices?: GazCommandePrice[];
   commandes?: GazCommande[];
+  gazSuppliers: GazSupplier[];
   comptaDocuments?: ComptaDocument[];
   factureRequests?: FactureRequest[];
   standardCalls: StandardCall[];
@@ -477,7 +522,15 @@ interface DispatchGazState {
   setSortieCaisseLimit: (limit: number) => void;
   addPaySlip: (paySlip: GazPaySlip) => void;
   deletePaySlip: (id: string) => void;
-  setCommandePrice: (brandId: string, category: string, price: number) => void;
+  setCommandePrice: (brandId: string, category: string, price: number, kind?: CommandeKind) => void;
+  addCommandes: (lines: GazCommande[]) => void;
+  /** Paid / unpaid for every line of an order. */
+  setCommandeOrderStatus: (lineIds: string[], status: 'payé' | 'non payé') => void;
+  deleteCommandeLines: (lineIds: string[]) => void;
+  updateCommandeLines: (lineIds: string[], patch: Partial<GazCommande>) => void;
+  addGazSupplier: (supplier: GazSupplier) => void;
+  updateGazSupplier: (id: string, patch: Partial<GazSupplier>) => void;
+  deleteGazSupplier: (id: string) => void;
   addCommande: (commande: GazCommande) => void;
   deleteCommande: (id: string) => void;
   updateCommandeStatus: (id: string, status: 'payé' | 'non payé') => void;
@@ -584,6 +637,9 @@ export const useDispatchGazStore = create<DispatchGazState>()(
         { brandId: 'b1', category: '34Kg', price: 115 }
       ],
       commandes: [],
+      gazSuppliers: [
+        { id: 'sup-vivo', name: 'Vivo Energy Maroc', brandIds: ['b1'], paymentTerms: 'Règlement le lundi et le jeudi' },
+      ],
       standardCalls: [],
       gplConfig: {
         consignationPrices: {
@@ -1068,16 +1124,40 @@ export const useDispatchGazStore = create<DispatchGazState>()(
           caisseNoir: nextNoir
         };
       }),
-      setCommandePrice: (brandId, category, price) => set((state) => {
+      setCommandePrice: (brandId, category, price, kind: CommandeKind = 'gaz') => set((state) => {
         const prices = [...(state.commandePrices || [])];
-        const idx = prices.findIndex(p => p.brandId === brandId && p.category === category);
+        const idx = prices.findIndex(p => p.brandId === brandId && p.category === category && (p.kind || 'gaz') === kind);
         if (idx > -1) {
-          prices[idx] = { brandId, category, price };
+          prices[idx] = { brandId, category, price, kind };
         } else {
-          prices.push({ brandId, category, price });
+          prices.push({ brandId, category, price, kind });
         }
         return { commandePrices: prices };
       }),
+      addCommandes: (lines) => set((state) => ({ commandes: [...(state.commandes || []), ...lines] })),
+      setCommandeOrderStatus: (lineIds, status) => set((state) => {
+        const ids = new Set(lineIds);
+        const paidAt = new Date().toISOString();
+        return {
+          commandes: (state.commandes || []).map((c) => {
+            if (!ids.has(c.id)) return c;
+            if (status === 'payé') return { ...c, status, paidAt: c.paidAt || paidAt };
+            const { paidAt: _drop, ...rest } = c; // eslint-disable-line @typescript-eslint/no-unused-vars
+            return { ...rest, status };
+          }),
+        };
+      }),
+      updateCommandeLines: (lineIds, patch) => set((state) => {
+        const ids = new Set(lineIds);
+        return { commandes: (state.commandes || []).map((c) => (ids.has(c.id) ? { ...c, ...patch } : c)) };
+      }),
+      deleteCommandeLines: (lineIds) => set((state) => {
+        const ids = new Set(lineIds);
+        return { commandes: (state.commandes || []).filter((c) => !ids.has(c.id)) };
+      }),
+      addGazSupplier: (supplier) => set((state) => ({ gazSuppliers: [...(state.gazSuppliers || []), supplier] })),
+      updateGazSupplier: (id, patch) => set((state) => ({ gazSuppliers: (state.gazSuppliers || []).map((x) => (x.id === id ? { ...x, ...patch } : x)) })),
+      deleteGazSupplier: (id) => set((state) => ({ gazSuppliers: (state.gazSuppliers || []).filter((x) => x.id !== id) })),
       addCommande: (commande) => set((state) => ({
         commandes: [...(state.commandes || []), commande]
       })),

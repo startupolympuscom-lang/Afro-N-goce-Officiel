@@ -1,5 +1,6 @@
 import express from 'express';
 import { pool, initDb } from '../lib/db.js'; // Note .ts to .js may be needed for vercel build
+import { isPurchaseOrderToken, purchaseOrderStatus } from '../lib/purchaseOrderStatus.js';
 import bcrypt from 'bcryptjs';
 import { nanoid } from 'nanoid';
 
@@ -258,6 +259,29 @@ app.post('/api/zustand/:name', async (req, res) => {
     res.json({ success: true });
   } catch (error) {
     console.error('Error writing to Postgres:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// Public status of one purchase order, opened from the QR code printed on it. The random token is the
+// only key, and only this order's status is returned (never the rest of the stored data).
+app.get('/api/bon-de-commande/:token', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try {
+    const token = String(req.params.token || '');
+    if (!isPurchaseOrderToken(token)) {
+      res.status(400).json({ error: 'Lien invalide' });
+      return;
+    }
+    const result = await pool.query('SELECT state FROM zustand_stores WHERE name = $1', ['dispatch-gaz-storage']);
+    const status = purchaseOrderStatus(result.rows[0]?.state, token);
+    if (!status) {
+      res.status(404).json({ error: 'Bon de commande introuvable' });
+      return;
+    }
+    res.json(status);
+  } catch (error) {
+    console.error('Error reading purchase order status:', error);
     res.status(500).json({ error: 'Internal server error' });
   }
 });

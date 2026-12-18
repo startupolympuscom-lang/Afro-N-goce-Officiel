@@ -41,7 +41,7 @@ export default function DispatchComptaPage() {
   const { charges: variableCharges } = useChargeVariableStore();
   const vehicules = useVehiculeStore((s) => s.vehicules);
   const {
-    sales, drivers, brands, paySlips, commandes = [], comptaDocuments = [], factureRequests = [],
+    sales, drivers, brands, paySlips, commandes = [], gazSuppliers = [], comptaDocuments = [], factureRequests = [],
     addComptaDocument, deleteComptaDocument, updateFactureRequestStatus,
   } = useDispatchGazStore();
 
@@ -197,7 +197,7 @@ export default function DispatchComptaPage() {
                     {supply.orders.map((c) => (
                       <tr key={c.id}>
                         <td className="px-5 py-2.5 tabular-nums text-slate-500">{new Date(c.date).toLocaleDateString('fr-FR')}</td>
-                        <td className="px-3 py-2.5 text-slate-900">{brandName(c.brandId)} {c.category}<span className="ml-2 text-xs text-slate-400">{c.supplierId || 'Vivo Energy'}</span></td>
+                        <td className="px-3 py-2.5 text-slate-900">{(c.kind || 'gaz') === 'bouteille' ? 'Bouteilles' : 'Gaz'} {brandName(c.brandId)} {c.category}<span className="ml-2 text-xs text-slate-400">{c.bcNumber ? `${c.bcNumber} · ` : ''}{gazSuppliers.find((s) => s.id === c.supplierId)?.name || c.supplierName || c.supplierId || 'Fournisseur'}</span></td>
                         <td className="px-3 py-2.5 text-right tabular-nums">{c.quantity.toLocaleString('fr-FR')}</td>
                         <td className="px-3 py-2.5 text-right tabular-nums">{money(c.totalPrice)}</td>
                         <td className="px-5 py-2.5"><span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${c.status === 'payé' ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-700'}`}>{c.status === 'payé' ? 'Réglée' : 'À payer'}</span></td>

@@ -1,799 +1,345 @@
-import React, { useState, useMemo } from 'react';
-import { useDispatchGazStore } from '../../../../stores/useDispatchGazStore';
-import { 
-  ShoppingCart, 
-  Plus, 
-  Trash2, 
-  Calendar, 
-  CheckCircle, 
-  Clock, 
-  AlertTriangle, 
-  Sliders, 
-  Info,
-  CalendarDays,
-  FileSpreadsheet,
-  Layers,
-  Banknote
-} from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { FileDown, Printer, Trash2, Plus, Flame, Package, Info, Settings2, QrCode } from 'lucide-react';
 import { toast } from 'sonner';
+import { useDispatchGazStore, type CommandeKind, type GazCommande } from '../../../../stores/useDispatchGazStore';
+import { useLandingStore } from '../../../../stores/useLandingStore';
+import { formatPhoneMA } from '../../../../lib/formatters';
+import { DISPATCH_COMPANIES, companyOf, getCompany, type CompanyId } from '../../../../lib/dispatchCompanies';
+import { Card, EmptyState, PageHeader, Segmented, Stat, buttonPrimary, buttonSecondary, inputClass, nf } from '../../../../components/dispatch/DispatchUI';
+import { BC_LETTERHEADS, bcStatusUrl, downloadPurchaseOrderPdf, newBcToken, nextBcNumber, printPurchaseOrderPdf, purchaseOrderFromLines } from './bonDeCommande';
+
+const money = (v: number) => `${(v || 0).toLocaleString('fr-FR', { maximumFractionDigits: 2 })} MAD`;
+const todayYmd = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
+const sizeOrder = (c: string) => parseFloat(c) || 0;
+type StatusFilter = 'all' | 'unpaid' | 'paid';
+
+interface OrderGroup { key: string; number: string; lines: GazCommande[]; date: string; company: CompanyId; supplier: string; total: number; paid: boolean; invoiced: boolean; legacy: boolean }
 
 export default function DispatchCommandePage() {
-  const { 
-    sales, 
-    expenses, 
-    caisseTransfers, 
-    caisseAlimentations = [],
-    brands, 
-    commandes = [], 
-    commandePrices = [],
-    setCommandePrice,
-    addCommande,
-    deleteCommande,
-    updateCommandeStatus
-  } = useDispatchGazStore();
+  const store = useDispatchGazStore();
+  const { sales, expenses, caisseTransfers, caisseAlimentations = [], brands, commandes = [], commandePrices = [], gazSuppliers = [], setCommandePrice, addCommandes, setCommandeOrderStatus, deleteCommandeLines, updateCommandeLines } = store;
+  const { contactAddress, contactPhone, contactEmail } = useLandingStore();
 
-  const [selectedDate, setSelectedDate] = useState<string>(new Date().toISOString().split('T')[0]);
-  
-  // High-performance state for multi-category input
-  const [orderDate, setOrderDate] = useState<string>(new Date().toISOString().split('T')[0]);
-  const [quantities, setQuantities] = useState<Record<string, string>>({
-    '3Kg': '',
-    '12Kg': '',
-    '34Kg': ''
-  });
+  // ---------------- order form
+  // Bensaid Mék Énergie places the gas orders on its official letterhead (stamp and signature included).
+  const [company, setCompany] = useState<CompanyId>('bensaid_mek');
+  const [supplierId, setSupplierId] = useState(gazSuppliers[0]?.id || '');
+  const [orderDate, setOrderDate] = useState(todayYmd());
+  const [deliveryDate, setDeliveryDate] = useState('');
+  const [notes, setNotes] = useState('');
+  const [qty, setQty] = useState<Record<string, string>>({}); // key: kind|brand|category
+  const [price, setPrice] = useState<Record<string, string>>({});
+  const [withBottles, setWithBottles] = useState(false);
 
-  // Price configuration state
-  const [editingPrice, setEditingPrice] = useState({
-    brandId: 'b1',
-    category: '12Kg',
-    price: ''
-  });
+  const supplier = gazSuppliers.find((s) => s.id === supplierId) || gazSuppliers[0];
+  const products = useMemo(() => brands
+    .filter((b) => !supplier?.brandIds?.length || supplier.brandIds.includes(b.id))
+    .flatMap((b) => [...b.categories].sort((x, y) => sizeOrder(x) - sizeOrder(y)).map((category) => ({ brandId: b.id, brandName: b.name, category }))), [brands, supplier]);
+  const defaultPrice = (kind: CommandeKind, brandId: string, category: string) =>
+    commandePrices.find((p) => p.brandId === brandId && p.category === category && (p.kind || 'gaz') === kind)?.price;
+  const lineKey = (kind: CommandeKind, brandId: string, category: string) => `${kind}|${brandId}|${category}`;
+  const unitPrice = (k: string, kind: CommandeKind, brandId: string, category: string) => {
+    const typed = price[k];
+    if (typed !== undefined && typed !== '') return parseFloat(typed);
+    return defaultPrice(kind, brandId, category);
+  };
+  const draft = (['gaz', ...(withBottles ? ['bouteille'] : [])] as CommandeKind[]).flatMap((kind) => products.map((p) => {
+    const k = lineKey(kind, p.brandId, p.category);
+    const q = parseInt(qty[k] || '', 10);
+    const u = unitPrice(k, kind, p.brandId, p.category);
+    return { kind, ...p, key: k, quantity: Number.isFinite(q) && q > 0 ? q : 0, unitPrice: u };
+  })).filter((l) => l.quantity > 0);
+  const draftTotal = draft.reduce((s, l) => s + l.quantity * (l.unitPrice || 0), 0);
+  const missingPrice = draft.filter((l) => !(l.unitPrice && l.unitPrice > 0));
+  const issuerDetails = (c: CompanyId) => (c === 'afro_negoce' ? [contactAddress, contactPhone ? formatPhoneMA(contactPhone) : '', contactEmail].filter(Boolean) : []);
 
-  // Calculate Cash Disponible exactly like page Caisse, excluding PRÊT (loans)
-  const today = new Date().toISOString().split('T')[0];
-
-  const salesToday = useMemo(() => {
-    return sales.filter(s => s.date.startsWith(today));
-  }, [sales, today]);
-
-  const expensesToday = useMemo(() => {
-    return expenses.filter(e => e.date.startsWith(today));
-  }, [expenses, today]);
-
-  const totalSalesEntreesToday = salesToday.reduce((sum, s) => {
-    if (s.status === 'non payé') return sum;
-    return sum + s.totalPrice;
-  }, 0);
-
-  // Exclude loans/pret from entrees for today's operational money calculation
-  const totalAlimentationsNormalToday = useMemo(() => {
-    return (caisseAlimentations || [])
-      .filter(a => (a.date.startsWith(today) || a.date === today) && a.type !== 'pret')
-      .reduce((sum, a) => sum + a.amount, 0);
-  }, [caisseAlimentations, today]);
-
-  const totalPretsToday = useMemo(() => {
-    return (caisseAlimentations || [])
-      .filter(a => (a.date.startsWith(today) || a.date === today) && a.type === 'pret')
-      .reduce((sum, a) => sum + a.amount, 0);
-  }, [caisseAlimentations, today]);
-
-  const totalSortiesToday = expensesToday.reduce((sum, e) => sum + e.amount, 0);
-  
-  // Operational incoming solde (excluding loans)
-  const soldeToday = totalSalesEntreesToday + totalAlimentationsNormalToday - totalSortiesToday;
-
-  const transfersToday = useMemo(() => {
-    return (caisseTransfers || []).filter(t => t.date.startsWith(today));
-  }, [caisseTransfers, today]);
-
-  const totalTransferredToday = transfersToday.reduce((sum, t) => sum + t.amount, 0);
-  const soldeDisponibleToday = soldeToday - totalTransferredToday;
-
-  // Let's also calculate the global historical values excluding PRET loans!
-  const totalAlimentationsNormalGlobal = useMemo(() => {
-    return (caisseAlimentations || [])
-      .filter(a => a.type !== 'pret')
-      .reduce((sum, a) => sum + a.amount, 0);
-  }, [caisseAlimentations]);
-
-  const totalPretsGlobal = useMemo(() => {
-    return (caisseAlimentations || [])
-      .filter(a => a.type === 'pret')
-      .reduce((sum, a) => sum + a.amount, 0);
-  }, [caisseAlimentations]);
-
-  const globalCashDisponible = useMemo(() => {
-    const totalSalesPaid = sales.filter(s => s.status !== 'non payé').reduce((sum, s) => sum + s.totalPrice, 0);
-    const totalExpenses = expenses.reduce((sum, e) => sum + e.amount, 0);
-    const totalTransfers = (caisseTransfers || []).reduce((sum, t) => sum + t.amount, 0);
-    return Math.max(0, totalSalesPaid + totalAlimentationsNormalGlobal - totalExpenses - totalTransfers);
-  }, [sales, expenses, caisseTransfers, totalAlimentationsNormalGlobal]);
-
-  // We use global cash available as the real treasury resource
-  const realCashDisponible = globalCashDisponible > 0 ? globalCashDisponible : soldeDisponibleToday;
-
-  // Helper to fetch the preconfigured unit price of a category
-  const getCategoryPrice = (cat: string) => {
-    const match = commandePrices.find(p => p.brandId === 'b1' && p.category === cat);
-    return match ? match.price : (cat === '3Kg' ? 15 : cat === '12Kg' ? 40 : 120);
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!supplier) { toast.error('Ajoutez d’abord un fournisseur dans Paramètres GPL.'); return; }
+    if (!draft.length) { toast.error('Saisissez au moins une quantité.'); return; }
+    if (missingPrice.length) { toast.error(`Prix manquant pour ${missingPrice.map((l) => `${l.brandName} ${l.category}`).join(', ')}.`); return; }
+    const number = nextBcNumber(commandes, company, orderDate);
+    const bcToken = newBcToken();
+    const stamp = Date.now();
+    const lines: GazCommande[] = draft.map((l, i) => ({
+      id: `cmd-${stamp}-${i}-${Math.random().toString(36).slice(2, 6)}`, date: orderDate, brandId: l.brandId, category: l.category,
+      quantity: l.quantity, unitPrice: l.unitPrice!, totalPrice: Math.round(l.quantity * l.unitPrice! * 100) / 100, status: 'non payé',
+      supplierId: supplier.id, supplierName: supplier.name, company, kind: l.kind, bcNumber: number, bcToken,
+      ...(deliveryDate ? { deliveryDate } : {}), ...(notes.trim() ? { notes: notes.trim() } : {}),
+    }));
+    addCommandes(lines);
+    // The price paid becomes the default for the next order.
+    draft.forEach((l) => { if (l.unitPrice !== defaultPrice(l.kind, l.brandId, l.category)) setCommandePrice(l.brandId, l.category, l.unitPrice!, l.kind); });
+    setQty({}); setPrice({}); setNotes('');
+    const pdf = purchaseOrderFromLines({ lines, brands, suppliers: gazSuppliers, issuerDetails: issuerDetails(company) });
+    try {
+      await downloadPurchaseOrderPdf(pdf);
+      toast.success(`Commande ${number} enregistrée : bon de commande téléchargé.`, { action: { label: 'Imprimer', onClick: () => { printPurchaseOrderPdf(pdf).catch(() => toast.error('Impression impossible.')); } } });
+    } catch {
+      toast.warning(`Commande ${number} enregistrée, mais le bon de commande n'a pas pu être généré. Réessayez depuis la liste.`);
+    }
   };
 
-  // Next supplier payment day calculations (Monday/Thursday)
-  const nextPaymentInfo = useMemo(() => {
-    const current = new Date();
-    let daysToAdd = 0;
-    let found = false;
-    let checkDate = new Date(current);
-
-    while (!found) {
-      const day = checkDate.getDay();
-      if ((day === 1 || day === 4) && daysToAdd > 0) {
-        found = true;
-      } else {
-        checkDate.setDate(checkDate.getDate() + 1);
-        daysToAdd++;
-      }
+  // ---------------- orders (grouped by bon de commande)
+  const [filterCompany, setFilterCompany] = useState<'all' | CompanyId>('all');
+  const [status, setStatus] = useState<StatusFilter>('all');
+  const [showAll, setShowAll] = useState(false);
+  const groups = useMemo(() => {
+    const map = new Map<string, GazCommande[]>();
+    commandes.forEach((c) => { const k = c.bcNumber || c.id; map.set(k, [...(map.get(k) || []), c]); });
+    return [...map.entries()].map(([key, lines]): OrderGroup => ({
+      key, number: lines[0].bcNumber || lines[0].id, lines, date: lines[0].date, company: companyOf(lines[0].company),
+      supplier: gazSuppliers.find((s) => s.id === lines[0].supplierId)?.name || lines[0].supplierName || lines[0].supplierId || '—',
+      total: lines.reduce((s, l) => s + l.totalPrice, 0), paid: lines.every((l) => l.status === 'payé'), invoiced: lines.every((l) => l.invoiceReceived), legacy: !lines[0].bcNumber,
+    })).sort((a, b) => b.date.localeCompare(a.date) || b.number.localeCompare(a.number));
+  }, [commandes, gazSuppliers]);
+  const visible = groups
+    .filter((g) => filterCompany === 'all' || g.company === filterCompany)
+    .filter((g) => status === 'all' || (status === 'paid' ? g.paid : !g.paid));
+  const brandName = (id: string) => brands.find((b) => b.id === id)?.name || id;
+  const summary = (lines: GazCommande[]) => lines
+    .map((l) => `${nf(l.quantity)} ${(l.kind || 'gaz') === 'bouteille' ? 'bouteille' : 'recharge'}${l.quantity > 1 ? 's' : ''} ${brandName(l.brandId)} ${l.category}`)
+    .join(' · ');
+  /** Older orders get their QR code the first time their bon de commande is printed. */
+  const withToken = (g: OrderGroup) => {
+    if (g.lines[0].bcToken) return g.lines;
+    const bcToken = newBcToken();
+    updateCommandeLines(g.lines.map((l) => l.id), { bcToken });
+    return g.lines.map((l) => ({ ...l, bcToken }));
+  };
+  const pdfFor = (g: OrderGroup) => purchaseOrderFromLines({ lines: withToken(g), brands, suppliers: gazSuppliers, issuerDetails: issuerDetails(g.company) });
+  const toggleInvoice = (g: OrderGroup) => {
+    const ids = g.lines.map((l) => l.id);
+    if (g.invoiced) {
+      if (window.confirm(`La facture de ${g.number} n'est finalement pas reçue ?`)) updateCommandeLines(ids, { invoiceReceived: false, invoiceRef: undefined, invoiceDate: undefined });
+      return;
     }
+    const ref = window.prompt(`Facture reçue pour ${g.number}. Numéro de la facture du fournisseur (facultatif) :`, '');
+    if (ref === null) return;
+    updateCommandeLines(ids, { invoiceReceived: true, invoiceRef: ref.trim() || undefined, invoiceDate: todayYmd() });
+    toast.success(`Facture enregistrée pour ${g.number}.`);
+  };
 
-    const formatter = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
-    return {
-      dateString: formatter.format(checkDate),
-      dayName: checkDate.getDay() === 1 ? 'Lundi' : 'Jeudi',
-      rawDate: checkDate
-    };
+  // ---------------- payment coverage (same cash figures as before)
+  const totalSalesPaid = sales.filter((s) => s.status !== 'non payé').reduce((sum, s) => sum + s.totalPrice, 0);
+  const totalExpenses = expenses.reduce((sum, e) => sum + e.amount, 0);
+  const totalTransfers = (caisseTransfers || []).reduce((sum, t) => sum + t.amount, 0);
+  const totalAlimentations = (caisseAlimentations || []).filter((a) => a.type !== 'pret').reduce((sum, a) => sum + a.amount, 0);
+  const cash = Math.max(0, totalSalesPaid + totalAlimentations - totalExpenses - totalTransfers);
+  const unpaidTotal = commandes.filter((c) => c.status === 'non payé').reduce((s, c) => s + c.totalPrice, 0);
+  const coverage = unpaidTotal ? Math.min(1, cash / unpaidTotal) : 1;
+  const nextPayDay = useMemo(() => {
+    const d = new Date();
+    do d.setDate(d.getDate() + 1); while (d.getDay() !== 1 && d.getDay() !== 4);
+    return d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
   }, []);
-
-  // Multi-category submit handler
-  const handleCreateOrder = (e: React.FormEvent) => {
-    e.preventDefault();
-    
-    // Filter active quantity inputs
-    const activeInputs = Object.entries(quantities).filter(([_, qty]) => {
-      const q = parseInt(qty);
-      return !isNaN(q) && q > 0;
-    });
-
-    if (activeInputs.length === 0) {
-      toast.error("Veuillez saisir une quantité supérieure à 0 pour au moins une des catégories ci-dessous.");
-      return;
-    }
-
-    let addedEntries = 0;
-    activeInputs.forEach(([category, qty]) => {
-      const parsedQty = parseInt(qty);
-      const price = getCategoryPrice(category);
-
-      const newOrder = {
-        id: 'cmd-' + Date.now() + '-' + Math.random().toString(36).substr(2, 4),
-        date: orderDate,
-        brandId: 'b1', // default brand ID
-        category,
-        quantity: parsedQty,
-        unitPrice: price,
-        totalPrice: parsedQty * price,
-        status: 'non payé' as const,
-        supplierId: 'Vivo Energy'
-      };
-
-      addCommande(newOrder);
-      addedEntries++;
-    });
-
-    // Reset quantity states
-    setQuantities({
-      '3Kg': '',
-      '12Kg': '',
-      '34Kg': ''
-    });
-
-    toast.success(`Écriture enregistrée ! ${addedEntries} catégorie(s) d'approvisionnement ajoutée(s).`);
+  const settleAll = () => {
+    const pending = commandes.filter((c) => c.status === 'non payé');
+    if (!pending.length) return;
+    if (cash < unpaidTotal) { toast.error('Trésorerie insuffisante pour régler toutes les commandes.'); return; }
+    if (!window.confirm(`Marquer comme payées toutes les commandes à payer (${money(unpaidTotal)}) ?`)) return;
+    setCommandeOrderStatus(pending.map((c) => c.id), 'payé');
+    toast.success(`${money(unpaidTotal)} réglés aux fournisseurs.`);
   };
 
-  const handleUpdatePriceConfig = (e: React.FormEvent) => {
-    e.preventDefault();
-    const priceVal = parseFloat(editingPrice.price);
-    if (isNaN(priceVal) || priceVal < 0) {
-      toast.error("Veuillez saisir un prix valide.");
-      return;
-    }
-
-    setCommandePrice(editingPrice.brandId, editingPrice.category, priceVal);
-    toast.success(`Le tarif est passé à ${priceVal} MAD pour la catégorie d'achat ${editingPrice.category}`);
+  const qtyInput = (kind: CommandeKind, p: { brandId: string; brandName: string; category: string }) => {
+    const k = lineKey(kind, p.brandId, p.category);
+    const u = unitPrice(k, kind, p.brandId, p.category);
+    const q = parseInt(qty[k] || '', 10) || 0;
+    return (
+      <tr key={k}>
+        <td className="px-4 py-2 font-medium text-slate-900">{p.brandName} <span className="text-slate-500">{p.category}</span></td>
+        <td className="px-3 py-1.5 text-right">
+          <input type="number" inputMode="numeric" min={0} value={qty[k] ?? ''} placeholder="0" aria-label={`${kind === 'gaz' ? 'Recharges' : 'Bouteilles'} ${p.brandName} ${p.category}`}
+            onChange={(e) => setQty((s) => ({ ...s, [k]: e.target.value }))} className={`${inputClass} w-24 text-right tabular-nums`} />
+        </td>
+        <td className="px-3 py-1.5 text-right">
+          <input type="number" inputMode="decimal" min={0} step="0.01" value={price[k] ?? (u ?? '')} placeholder="prix" aria-label={`Prix ${kind === 'gaz' ? 'recharge' : 'bouteille'} ${p.brandName} ${p.category}`}
+            onChange={(e) => setPrice((s) => ({ ...s, [k]: e.target.value }))}
+            className={`${inputClass} w-24 text-right tabular-nums ${q > 0 && !(u && u > 0) ? 'border-amber-400! bg-amber-50!' : ''}`} />
+        </td>
+        <td className="px-4 py-2 text-right tabular-nums text-slate-700">{q > 0 && u ? money(q * u) : '—'}</td>
+      </tr>
+    );
   };
-
-  // Live draft total computation
-  const liveDraftTotal = useMemo(() => {
-    return Object.entries(quantities).reduce((sum, [cat, val]) => {
-      const q = parseInt(val);
-      if (isNaN(q) || q <= 0) return sum;
-      return sum + (q * getCategoryPrice(cat));
-    }, 0);
-  }, [quantities, commandePrices]);
-
-  // Calculations for Vivo Energy coverage
-  const pendingOrdersTotal = useMemo(() => {
-    return commandes
-      .filter(c => c.status === 'non payé')
-      .reduce((sum, c) => sum + c.totalPrice, 0);
-  }, [commandes]);
-
-  // Coverage tracker calculations
-  const coveragePercentage = useMemo(() => {
-    if (pendingOrdersTotal === 0) return 100;
-    return Math.min(100, Math.round((realCashDisponible / pendingOrdersTotal) * 100));
-  }, [realCashDisponible, pendingOrdersTotal]);
-
-  const missingAmount = useMemo(() => {
-    return Math.max(0, pendingOrdersTotal - realCashDisponible);
-  }, [pendingOrdersTotal, realCashDisponible]);
-
-  // Breakdown for selected date
-  const ordersOnSelectedDate = useMemo(() => {
-    return commandes.filter(c => c.date === selectedDate);
-  }, [commandes, selectedDate]);
-
-  const selectedDateTotalAmount = useMemo(() => {
-    return ordersOnSelectedDate.reduce((sum, o) => sum + o.totalPrice, 0);
-  }, [ordersOnSelectedDate]);
-
-  const selectedDateCategoryBreakdown = useMemo(() => {
-    const breakdown: Record<string, { quantity: number; total: number }> = {};
-    ordersOnSelectedDate.forEach(order => {
-      const key = order.category;
-      if (!breakdown[key]) {
-        breakdown[key] = { quantity: 0, total: 0 };
-      }
-      breakdown[key].quantity += order.quantity;
-      breakdown[key].total += order.totalPrice;
-    });
-    return Object.entries(breakdown);
-  }, [ordersOnSelectedDate]);
-
-  // Bulk pay all pending orders
-  const handleSettleSupplierPayment = () => {
-    const pending = commandes.filter(c => c.status === 'non payé');
-    if (pending.length === 0) {
-      toast.info("Aucun paiement en attente pour Vivo Energy.");
-      return;
-    }
-    
-    if (realCashDisponible < pendingOrdersTotal) {
-      toast.error("Votre cash disponible est insuffisant pour solder ce paiement.");
-      return;
-    }
-
-    pending.forEach(order => {
-      updateCommandeStatus(order.id, 'payé');
-    });
-
-    toast.success(`Paiement global de ${pendingOrdersTotal.toLocaleString()} MAD réglé auprès de Vivo Energy (déduit fictivement du grand livre de Trésorerie).`);
-  };
-
-  // Detailed treasury components for user transparency
-  const totalSalesPaid = useMemo(() => {
-    return sales.filter(s => s.status !== 'non payé').reduce((sum, s) => sum + s.totalPrice, 0);
-  }, [sales]);
-
-  const totalExpensesComputed = useMemo(() => {
-    return expenses.reduce((sum, e) => sum + e.amount, 0);
-  }, [expenses]);
-
-  const totalTransfersComputed = useMemo(() => {
-    return (caisseTransfers || []).reduce((sum, t) => sum + t.amount, 0);
-  }, [caisseTransfers]);
-
-  const [showCashDetail, setShowCashDetail] = useState(false);
 
   return (
-    <div className="space-y-6 pb-12">
-      
-      {/* Header section */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Commandes & approvisionnement</h1>
-          <p className="text-sm text-slate-500 mt-1 flex items-center gap-1.5">
-            <Layers className="w-4 h-4 text-slate-400" /> Fournisseur : <span className="font-medium text-slate-700">Vivo Energy (Butagaz)</span>
-          </p>
-        </div>
-        
-        <div className="relative flex flex-col items-end">
-          <button 
-            type="button"
-            onClick={() => setShowCashDetail(!showCashDetail)}
-            aria-expanded={showCashDetail}
-            className="flex items-center gap-3 bg-white pl-4 pr-3 py-2 rounded-xl border border-slate-200 hover:border-blue-300 transition-colors cursor-pointer group shadow-sm"
-          >
-            <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-            <div className="text-left select-none">
-              <span className="block text-[11px] font-medium text-slate-500">Trésorerie disponible</span>
-              <span className="block font-bold text-sm text-slate-900 tabular-nums">{realCashDisponible.toLocaleString()} MAD</span>
-            </div>
-            <span className="text-xs font-medium text-blue-600 group-hover:text-blue-700 pl-3 border-l border-slate-200">
-              {showCashDetail ? 'Masquer le détail' : 'Voir le détail'}
-            </span>
-          </button>
+    <div className="mx-auto max-w-7xl space-y-5 p-4 md:p-8">
+      <PageHeader title="Commandes gaz" subtitle="Commandez le gaz (recharges de vos bouteilles) et, si besoin, des bouteilles neuves. Chaque commande génère son bon de commande au nom du fournisseur." />
 
-          {showCashDetail && (
-            <div className="absolute top-14 right-0 z-50 w-80 bg-sidebar text-white rounded-2xl border border-white/10 shadow-2xl p-5 mt-2 animate-in fade-in slide-in-from-top-3 duration-200">
-              <div className="flex justify-between items-center border-b border-slate-800 pb-3 mb-3">
-                <span className="text-xs font-semibold text-slate-300">Provenance du solde</span>
-                <Info className="w-4 h-4 text-indigo-400" />
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_360px]">
+        <div className="space-y-5">
+          <Card title="Nouvelle commande" subtitle="Le bon de commande est créé et téléchargé dès la validation.">
+            <form onSubmit={submit} className="space-y-4 p-5">
+              <div className="space-y-1">
+                <p className="text-xs font-medium text-slate-500">Société qui commande</p>
+                <Segmented<CompanyId> label="Société qui commande" value={company} onChange={setCompany} options={DISPATCH_COMPANIES.map((c) => ({ id: c.id, label: c.name }))} />
+                <p className="text-xs text-slate-500">{BC_LETTERHEADS[company]?.stamped ? 'Bon de commande sur papier en-tête officiel, avec cachet et signature.' : 'Pas encore de papier en-tête pour cette société : en-tête simple et case « Cachet et signature » à remplir.'}</p>
               </div>
-              <div className="space-y-2 text-xs">
-                <div className="flex justify-between items-center">
-                  <span className="text-slate-400 font-medium">1. Encaissé Ventes (+) :</span>
-                  <span className="font-bold text-emerald-400">+{totalSalesPaid.toLocaleString()} MAD</span>
-                </div>
-                <div className="flex justify-between items-center">
-                  <span className="text-slate-400 font-medium">2. Sortie Caisse Op. (-) :</span>
-                  <span className="font-bold text-rose-400">-{totalExpensesComputed.toLocaleString()} MAD</span>
-                </div>
-                <div className="flex justify-between items-center">
-                  <span className="text-slate-400 font-medium">3. Versé Coffres (-) :</span>
-                  <span className="font-bold text-amber-400">-{totalTransfersComputed.toLocaleString()} MAD</span>
-                </div>
-                <div className="border-t border-slate-800 my-2 pt-2 flex justify-between items-center font-bold">
-                  <span className="text-white">Solde Net Disponible :</span>
-                  <span className="text-emerald-400 font-extrabold text-sm">
-                    {Math.max(0, totalSalesPaid - totalExpensesComputed - totalTransfersComputed).toLocaleString()} MAD
-                  </span>
-                </div>
+              <div className="grid gap-3 sm:grid-cols-3">
+                <label className="block text-xs font-medium text-slate-500">Fournisseur
+                  <select value={supplier?.id || ''} onChange={(e) => { setSupplierId(e.target.value); setQty({}); setPrice({}); }} className={`${inputClass} mt-1 block w-full`}>
+                    {gazSuppliers.length === 0 && <option value="">Aucun fournisseur</option>}
+                    {gazSuppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                  </select>
+                </label>
+                <label className="block text-xs font-medium text-slate-500">Date de la commande
+                  <input type="date" value={orderDate} onChange={(e) => e.target.value && setOrderDate(e.target.value)} className={`${inputClass} mt-1 block w-full`} />
+                </label>
+                <label className="block text-xs font-medium text-slate-500">Livraison souhaitée (facultatif)
+                  <input type="date" value={deliveryDate} min={orderDate} onChange={(e) => setDeliveryDate(e.target.value)} className={`${inputClass} mt-1 block w-full`} />
+                </label>
               </div>
-              <p className="text-[11px] text-slate-400 mt-3 leading-relaxed border-t border-slate-800 pt-2">
-                Ce calcul d'encaisse globale consolide les ventes enregistrées moins les dépenses et les virements vers coffre de manière continue.
-              </p>
+              {supplier && (
+                <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
+                  <span>{[supplier.city, supplier.ice && `ICE ${supplier.ice}`, supplier.clientCodes?.[company] && `code client ${getCompany(company).short} : ${supplier.clientCodes[company]}`, supplier.paymentTerms].filter(Boolean).join(' · ') || 'Coordonnées du fournisseur à compléter.'}</span>
+                  <Link to="/dispatch/gaz/settings?tab=fournisseurs" className="inline-flex items-center gap-1 font-medium text-blue-600 hover:text-blue-700"><Settings2 className="h-3.5 w-3.5" /> Gérer les fournisseurs</Link>
+                </p>
+              )}
+
+              <div className="overflow-x-auto rounded-xl ring-1 ring-slate-200">
+                <table className="w-full min-w-[520px] text-sm">
+                  <thead className="bg-slate-50/60 text-xs text-slate-500">
+                    <tr>
+                      <th className="px-4 py-2.5 text-left font-semibold"><span className="inline-flex items-center gap-1.5"><Flame className="h-3.5 w-3.5 text-orange-500" /> Gaz : recharges</span></th>
+                      <th className="px-3 py-2.5 text-right font-semibold">Quantité</th>
+                      <th className="px-3 py-2.5 text-right font-semibold">Prix unitaire (MAD)</th>
+                      <th className="px-4 py-2.5 text-right font-semibold">Montant</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {products.length === 0 ? <tr><td colSpan={4}><EmptyState>Ce fournisseur n'a aucune marque. Choisissez ses marques dans Paramètres GPL.</EmptyState></td></tr> : products.map((p) => qtyInput('gaz', p))}
+                  </tbody>
+                  {withBottles && (
+                    <>
+                      <thead className="bg-slate-50/60 text-xs text-slate-500">
+                        <tr><th colSpan={4} className="border-t border-slate-200 px-4 py-2.5 text-left font-semibold"><span className="inline-flex items-center gap-1.5"><Package className="h-3.5 w-3.5 text-slate-500" /> Bouteilles neuves (emballages)</span></th></tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">{products.map((p) => qtyInput('bouteille', p))}</tbody>
+                    </>
+                  )}
+                </table>
+              </div>
+              <button type="button" className="text-sm font-medium text-blue-600 hover:text-blue-700" onClick={() => { setWithBottles((v) => !v); if (withBottles) setQty((s) => Object.fromEntries(Object.entries(s).filter(([k]) => !k.startsWith('bouteille|')))); }}>
+                {withBottles ? 'Retirer les bouteilles neuves de la commande' : '+ Commander aussi des bouteilles neuves (emballages)'}
+              </button>
+
+              <label className="block text-xs font-medium text-slate-500">Observations (imprimées sur le bon de commande)
+                <textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} placeholder="ex : livraison au dépôt de Meknès, contact sur place…" className="mt-1 block w-full rounded-lg border border-slate-200 px-2.5 py-2 text-sm text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15" />
+              </label>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
+                <div>
+                  <p className="text-xs text-slate-500">Total de la commande</p>
+                  <p className="text-2xl font-bold tabular-nums text-slate-900">{money(draftTotal)}</p>
+                  {missingPrice.length > 0 && <p className="text-xs text-amber-700">Prix à saisir pour {missingPrice.length} ligne(s).</p>}
+                </div>
+                <button type="submit" className={buttonPrimary} disabled={!draft.length || !supplier}><Plus className="h-4 w-4" /> Valider et générer le bon de commande</button>
+              </div>
+            </form>
+          </Card>
+
+        </div>
+
+        <div className="space-y-5">
+          <Card title="Règlement des fournisseurs" subtitle={`Prochain jour de règlement : ${nextPayDay}`} bodyClass="space-y-4 p-5">
+            <div className="grid grid-cols-2 gap-3">
+              <Stat label="À payer" value={money(unpaidTotal)} />
+              <Stat label="Trésorerie" value={money(cash)} sub="hors prêts" />
             </div>
-          )}
+            <div>
+              <div className="flex items-baseline justify-between text-sm"><span className="text-slate-600">Couverture</span><span className="font-semibold tabular-nums text-slate-900">{Math.round(coverage * 100)} %</span></div>
+              <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full" style={{ width: `${coverage * 100}%`, backgroundColor: coverage >= 1 ? '#0ca30c' : '#fab219' }} /></div>
+              <p className="mt-1.5 text-xs text-slate-500">{coverage >= 1 ? 'La trésorerie couvre toutes les commandes à payer.' : `Il manque ${money(unpaidTotal - cash)} pour régler toutes les commandes.`}</p>
+            </div>
+            <button type="button" className={`${buttonSecondary} w-full`} disabled={!unpaidTotal || cash < unpaidTotal} onClick={settleAll}>Régler toutes les commandes à payer</button>
+            <p className="flex gap-1.5 text-xs text-slate-500"><Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />Trésorerie = ventes encaissées + alimentations (hors prêts) − dépenses − versements au coffre.</p>
+          </Card>
+
+          <Card title="Prix d'achat" subtitle="Prix par défaut proposés dans le formulaire ; le dernier prix saisi devient le prix par défaut." bodyClass="p-0">
+            <table className="w-full text-sm">
+              <thead className="bg-slate-50/60 text-xs text-slate-500"><tr><th className="px-4 py-2 text-left font-semibold">Produit</th><th className="px-3 py-2 text-right font-semibold">Recharge</th><th className="px-4 py-2 text-right font-semibold">Bouteille</th></tr></thead>
+              <tbody className="divide-y divide-slate-100">
+                {products.map((p) => (
+                  <tr key={`${p.brandId}|${p.category}`}>
+                    <td className="px-4 py-2 text-slate-800">{p.brandName} {p.category}</td>
+                    <td className="px-3 py-2 text-right tabular-nums">{defaultPrice('gaz', p.brandId, p.category) !== undefined ? money(defaultPrice('gaz', p.brandId, p.category)!) : <span className="text-amber-700">—</span>}</td>
+                    <td className="px-4 py-2 text-right tabular-nums">{defaultPrice('bouteille', p.brandId, p.category) !== undefined ? money(defaultPrice('bouteille', p.brandId, p.category)!) : <span className="text-slate-300">—</span>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="border-t border-slate-100 px-4 py-2.5 text-xs"><Link to="/dispatch/gaz/settings?tab=fournisseurs" className="font-medium text-blue-600 hover:text-blue-700">Modifier dans Paramètres GPL</Link></p>
+          </Card>
         </div>
       </div>
 
-      {/* Main Content Layout with Proportional Sizing and Spacious Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        
-        {/* WIDTH COLUMN (2/3): NEW MULTI-CATEGORY FORM & COMPLETE REGISTER HISTORY */}
-        <div className="lg:col-span-2 space-y-6">
-          
-          {/* Card: Nouvelle Commande Multi-Categories */}
-          <div className="bg-white rounded-[2rem] border border-slate-200 shadow-sm overflow-hidden flex flex-col hover:border-slate-300/80 transition-all">
-            <div className="p-6 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <div className="p-1.5 bg-indigo-50 text-indigo-600 rounded-lg">
-                  <Plus className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="font-semibold text-slate-900 text-[15px]">Nouvel Approvisionnement Multi-Catégories</h3>
-                  <p className="text-xs text-slate-500 mt-0.5">Entrez les quantités de bouteilles requises à charger auprès de Butagaz</p>
-                </div>
-              </div>
-            </div>
-
-            <form onSubmit={handleCreateOrder} className="p-6 space-y-6">
-              
-              {/* Row 1: Shared header fields */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <div>
-                  <label className="block text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1.5">Fournisseur d'énergie</label>
-                  <input 
-                    type="text" 
-                    readOnly 
-                    value="Vivo Energy (Butagaz)" 
-                    className="w-full px-4 py-2.5 border border-slate-200 rounded-xl bg-slate-100/80 text-slate-600 font-bold text-xs" 
-                  />
-                </div>
-
-                <div className="md:col-span-2">
-                  <label className="block text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1.5">Date du Bon de Commande</label>
-                  <div className="relative">
-                    <input 
-                      type="date" 
-                      required
-                      value={orderDate}
-                      onChange={e => setOrderDate(e.target.value)}
-                      className="w-full pl-10 pr-4 py-2.5 border border-slate-200 rounded-xl bg-slate-50 border-slate-200 focus:bg-white focus:ring-2 focus:ring-indigo-500 transition-all font-semibold text-xs text-slate-800" 
-                    />
-                    <Calendar className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
-                  </div>
-                </div>
-              </div>
-
-              {/* Row 2: Categories Multi-Input grid */}
-              <div>
-                <label className="block text-[10px] font-black text-slate-400 uppercase tracking-widest mb-3">
-                  Saisir les Quantités par Bouteilles (Dépend des tarifs configurés)
-                </label>
-                
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  {['3Kg', '12Kg', '34Kg'].map((cat) => {
-                    const price = getCategoryPrice(cat);
-                    const qtyVal = quantities[cat];
-                    const subtotal = (parseInt(qtyVal) || 0) * price;
-
-                    return (
-                      <div 
-                        key={cat} 
-                        className={`p-4 rounded-2xl border transition-all flex flex-col justify-between ${
-                          qtyVal 
-                            ? 'bg-indigo-50/40 border-indigo-200 shadow-2xs' 
-                            : 'bg-slate-50/50 border-slate-200/80'
-                        }`}
-                      >
-                        <div>
-                          <div className="flex justify-between items-center mb-1">
-                            <span className="text-xs font-black text-slate-900">{cat === '3Kg' ? 'Bouteille 3 Kg' : cat === '12Kg' ? 'Bouteille 12 Kg' : 'Bouteille 34 Kg'}</span>
-                            <span className="px-2 py-0.5 bg-white border border-slate-200 rounded-md text-[9px] font-black text-slate-600">
-                              {price} MAD / u
-                            </span>
-                          </div>
-                          
-                          <p className="text-[10px] text-slate-500 italic">Cylindre Butagaz d'approvisionnement</p>
-                        </div>
-
-                        <div className="mt-4 space-y-2">
-                          <label className="block text-[9px] font-black text-slate-500 uppercase">Quantité à commander</label>
-                          <input 
-                            type="number" 
-                            min="0"
-                            placeholder="ex: 100"
-                            value={qtyVal}
-                            onChange={e => setQuantities({ ...quantities, [cat]: e.target.value })}
-                            className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white focus:bg-white focus:ring-2 focus:ring-indigo-500 transition-all font-extrabold text-xs text-slate-900 placeholder:font-normal placeholder:text-slate-400"
-                          />
-                        </div>
-
-                        {subtotal > 0 && (
-                          <div className="mt-3 pt-2 border-t border-indigo-100/50 flex justify-between text-[10px] font-bold text-indigo-700">
-                            <span>Sous-total:</span>
-                            <span>{subtotal.toLocaleString()} MAD</span>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Total estimation panel with dynamic update */}
-              <div className="bg-slate-50 border border-slate-200 p-5 rounded-xl flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-                <div>
-                  <span className="text-sm font-semibold text-slate-900 block">Estimation de la facturation brute</span>
-                  <p className="text-xs text-slate-500 mt-1">Calculée en temps réel selon les tarifs Butagaz configurés.</p>
-                </div>
-
-                <div className="flex items-center gap-6 self-stretch md:self-auto justify-between md:justify-end">
-                  <div className="text-right whitespace-nowrap">
-                    <span className="block text-[11px] text-slate-500 font-medium">Total estimé</span>
-                    <span className="text-2xl font-bold text-slate-900 tabular-nums">{liveDraftTotal.toLocaleString()} <span className="text-sm font-semibold text-slate-500">MAD</span></span>
-                  </div>
-
-                  <button
-                    type="submit"
-                    className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm rounded-xl shadow-sm transition-colors self-center shrink-0"
-                  >
-                    Valider l'approvisionnement
-                  </button>
-                </div>
-              </div>
-
-            </form>
-          </div>
-
-          {/* Card: Global Register Ledger Table */}
-          <div className="bg-white rounded-[2rem] border border-slate-200 shadow-sm overflow-hidden flex flex-col">
-            <div className="p-6 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <div className="p-1.5 bg-indigo-50 text-indigo-600 rounded-lg">
-                  <FileSpreadsheet className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="font-semibold text-slate-900 text-[15px]">Grand Livre des Approvisionnements</h3>
-                  <p className="text-xs text-slate-500 mt-0.5">Registre officiel de toutes les fiches d'achat</p>
-                </div>
-              </div>
-              <span className="text-xs font-semibold px-2.5 py-1 bg-indigo-50 text-indigo-700 rounded-full tabular-nums">
-                {commandes.length} bon{commandes.length > 1 ? 's' : ''} enregistré{commandes.length > 1 ? 's' : ''}
-              </span>
-            </div>
-
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50 text-[9px] font-black text-slate-400 uppercase tracking-widest">
-                    <th className="py-4 px-6">Réf Bon</th>
-                    <th className="py-4 px-6">Date d'Émission</th>
-                    <th className="py-4 px-6">Catégorie</th>
-                    <th className="py-4 px-6 text-right">Quantité</th>
-                    <th className="py-4 px-6 text-right">Tarif Unitaire</th>
-                    <th className="py-4 px-6 text-right">Total Facturé</th>
-                    <th className="py-4 px-6">Statut de Règlement</th>
-                    <th className="py-4 px-6 text-center">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 font-semibold text-slate-700">
-                  {commandes.slice().reverse().map((order) => (
-                    <tr key={order.id} className="hover:bg-slate-50/50 transition-colors">
-                      <td className="py-4 px-6 font-mono font-bold text-slate-500">{order.id}</td>
-                      <td className="py-4 px-6 text-slate-900 font-bold">{order.date}</td>
-                      <td className="py-4 px-6">
-                        <span className="px-2 py-0.5 bg-slate-100 border border-slate-200 text-slate-700 rounded-md text-[10px] font-black uppercase">
-                          {order.category}
-                        </span>
+      <Card title="Bons de commande" subtitle="Téléchargez ou imprimez un bon à tout moment, et suivez son règlement."
+        actions={<div className="flex flex-wrap gap-2">
+          <Segmented<'all' | CompanyId> label="Société" value={filterCompany} onChange={setFilterCompany} options={[{ id: 'all', label: 'Toutes' }, ...DISPATCH_COMPANIES.map((c) => ({ id: c.id, label: c.short }))]} />
+          <Segmented<StatusFilter> label="Règlement" value={status} onChange={setStatus} options={[{ id: 'all', label: 'Tous' }, { id: 'unpaid', label: 'À payer' }, { id: 'paid', label: 'Payés' }]} />
+        </div>}>
+        {visible.length === 0 ? <EmptyState>Aucun bon de commande.</EmptyState> : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[860px] text-sm">
+              <thead className="bg-slate-50/60 text-xs text-slate-500">
+                <tr>
+                  <th className="px-4 py-2.5 text-left font-semibold">Bon de commande</th>
+                  <th className="px-3 py-2.5 text-left font-semibold">Fournisseur</th>
+                  <th className="px-3 py-2.5 text-left font-semibold">Contenu</th>
+                  <th className="px-3 py-2.5 text-right font-semibold">Montant</th>
+                  <th className="px-3 py-2.5 text-left font-semibold">Facture</th>
+                  <th className="px-3 py-2.5 text-left font-semibold">Règlement</th>
+                  <th className="px-4 py-2.5" />
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {(showAll ? visible : visible.slice(0, 25)).map((g) => {
+                  const c = getCompany(g.company);
+                  return (
+                    <tr key={g.key}>
+                      <td className="px-4 py-2.5">
+                        <p className="whitespace-nowrap font-mono text-sm font-semibold text-slate-900">{g.legacy ? 'Ancienne commande' : g.number}</p>
+                        <p className="flex items-center gap-1.5 text-xs text-slate-500"><span className="h-2 w-2 rounded-full" style={{ backgroundColor: c.color }} />{c.short} · {new Date(`${g.date.slice(0, 10)}T12:00:00`).toLocaleDateString('fr-FR')}</p>
                       </td>
-                      <td className="py-4 px-6 text-right font-extrabold text-slate-900">{order.quantity}</td>
-                      <td className="py-4 px-6 text-right text-slate-500 font-mono">{order.unitPrice} MAD</td>
-                      <td className="py-4 px-6 text-right font-black text-indigo-600">{order.totalPrice.toLocaleString()} MAD</td>
-                      <td className="py-4 px-6">
-                        {order.status === 'payé' ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-black bg-emerald-50 border border-emerald-200 text-emerald-800 uppercase">
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-                            Payé
-                          </span>
-                        ) : (
-                          <button
-                            onClick={() => {
-                              updateCommandeStatus(order.id, 'payé');
-                              toast.success("Règlement validé.");
-                            }}
-                            className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[9px] font-black bg-amber-50 border border-amber-200 text-amber-800 hover:bg-amber-100 transition-colors uppercase tracking-wide"
-                          >
-                            <Clock className="w-3 h-3 text-amber-600" />
-                            En attente · Marquer payé
-                          </button>
-                        )}
-                      </td>
-                      <td className="py-4 px-6 text-center">
-                        <button
-                          onClick={() => {
-                            deleteCommande(order.id);
-                            toast.success("Commande supprimée.");
-                          }}
-                          className="p-1.5 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition-all"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
+                      <td className="px-3 py-2.5 text-slate-700">{g.supplier}</td>
+                      <td className="max-w-xs px-3 py-2.5 text-xs text-slate-600">{summary(g.lines)}</td>
+                      <td className="px-3 py-2.5 text-right font-semibold tabular-nums text-slate-900">{money(g.total)}</td>
+                      <td className="px-3 py-2.5">
+                        <button type="button" onClick={() => toggleInvoice(g)} title={g.invoiced ? 'Annuler la réception' : 'Marquer la facture reçue'}
+                          className={`whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold ${g.invoiced ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}>
+                          {g.invoiced ? `Reçue${g.lines[0].invoiceRef ? ` · ${g.lines[0].invoiceRef}` : ''}` : 'En attente'}
                         </button>
                       </td>
-                    </tr>
-                  ))}
-                  {commandes.length === 0 && (
-                    <tr>
-                      <td colSpan={8} className="py-12 text-center text-slate-400 bg-white">
-                        <ShoppingCart className="w-12 h-12 mx-auto mb-3 opacity-10" />
-                        <p className="font-bold text-sm">Aucun bon d'approvisionnement Butagaz.</p>
+                      <td className="px-3 py-2.5">
+                        <button type="button" onClick={() => { setCommandeOrderStatus(g.lines.map((l) => l.id), g.paid ? 'non payé' : 'payé'); toast.success(g.paid ? 'Commande remise à payer.' : 'Commande marquée payée.'); }}
+                          className={`whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold ${g.paid ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100' : 'bg-amber-50 text-amber-800 hover:bg-amber-100'}`}
+                          title={g.paid ? 'Remettre à payer' : 'Marquer payée'}>
+                          {g.paid ? 'Payée' : 'À payer'}
+                        </button>
+                      </td>
+                      <td className="px-4 py-2.5">
+                        <span className="flex justify-end gap-1">
+                          <button type="button" className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800" aria-label={`Télécharger ${g.number}`} title="Télécharger le bon de commande"
+                            onClick={() => downloadPurchaseOrderPdf(pdfFor(g)).catch(() => toast.error('Bon de commande impossible à générer.'))}><FileDown className="h-4 w-4" /></button>
+                          <button type="button" className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800" aria-label={`Imprimer ${g.number}`} title="Imprimer"
+                            onClick={() => printPurchaseOrderPdf(pdfFor(g)).catch(() => toast.error('Impression impossible.'))}><Printer className="h-4 w-4" /></button>
+                          <button type="button" className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800" aria-label={`Page de suivi ${g.number}`} title="Ouvrir la page de suivi (QR code)"
+                            onClick={() => { const lines = withToken(g); window.open(bcStatusUrl(lines[0].bcToken!), '_blank', 'noopener'); }}><QrCode className="h-4 w-4" /></button>
+                          <button type="button" className="rounded-lg p-1.5 text-slate-500 hover:bg-red-50 hover:text-red-600" aria-label={`Supprimer ${g.number}`} title="Supprimer"
+                            onClick={() => { if (window.confirm(`Supprimer ${g.legacy ? 'cette commande' : `le bon de commande ${g.number}`} (${money(g.total)}) ?`)) { deleteCommandeLines(g.lines.map((l) => l.id)); toast.success('Commande supprimée.'); } }}><Trash2 className="h-4 w-4" /></button>
+                        </span>
                       </td>
                     </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-
-        {/* SIDEBAR COLUMN (1/3): FINANCIAL COVERAGE, TARIF CHECKLIST & DATE SYNTHESIS */}
-        <div className="lg:col-span-1 space-y-6">
-          
-          {/* Tracker Card */}
-          <div className="bg-sidebar text-white rounded-2xl border border-white/5 shadow-sm overflow-hidden relative p-6">
-            <div className="flex justify-between items-start mb-6">
-              <div>
-                <span className="text-[11px] font-medium text-sidebar-text">
-                  Fournisseur Vivo Energy
-                </span>
-                <h3 className="text-lg font-semibold mt-0.5">Couverture financière</h3>
-              </div>
-              <div className="bg-white/10 p-2.5 rounded-xl">
-                <ShoppingCart className="w-5 h-5 text-blue-300" />
-              </div>
-            </div>
-
-            <div className="space-y-4">
-              <div>
-                <p className="text-xs text-slate-400 font-medium">Prochaine échéance de règlement</p>
-                <div className="flex items-center gap-2 mt-1">
-                  <CalendarDays className="w-4 h-4 text-indigo-400 shrink-0" />
-                  <p className="text-sm font-black capitalize text-indigo-200">
-                    {nextPaymentInfo.dateString} ({nextPaymentInfo.dayName})
-                  </p>
-                </div>
-              </div>
-
-              <div className="border-t border-white/10 pt-4">
-                <div className="flex justify-between items-center text-xs text-slate-400 font-semibold">
-                  <span>Charges Butagaz en attente :</span>
-                  <span className="font-bold text-slate-200">{pendingOrdersTotal.toLocaleString()} MAD</span>
-                </div>
-                <div className="flex justify-between items-center text-xs text-slate-400 font-semibold mt-1.5 pt-1.5 border-t border-white/5">
-                  <span>Trésorerie d'Encaisse disponible :</span>
-                  <span className="font-bold text-emerald-400">{realCashDisponible.toLocaleString()} MAD</span>
-                </div>
-                <div className="flex justify-between items-center text-[11px] text-amber-500 font-semibold mt-1">
-                  <span>Prêts exclus de la trésorerie :</span>
-                  <span className="font-bold">{(globalCashDisponible > 0 ? totalPretsGlobal : totalPretsToday).toLocaleString()} MAD</span>
-                </div>
-              </div>
-
-              {(globalCashDisponible > 0 ? totalPretsGlobal : totalPretsToday) > 0 && (
-                <div className="bg-amber-500/10 border border-amber-500/20 p-3 rounded-xl text-[10px] text-amber-300 leading-normal mt-2">
-                  <span className="font-bold block mb-0.5">Prêts exclus de la couverture</span>
-                  Les fonds issus d'emprunts (<span className="text-white font-bold">{(globalCashDisponible > 0 ? totalPretsGlobal : totalPretsToday).toLocaleString()} MAD</span>) sont exclus de la couverture financière car cet argent n'appartient pas à l'entreprise et doit retourner à son propriétaire.
-                </div>
-              )}
-
-              {/* Progress and coverage section */}
-              <div className="pt-2">
-                <div className="flex justify-between items-center mb-1">
-                  <span className="text-xs text-slate-400 font-semibold">Taux de couverture :</span>
-                  <span className="text-sm font-black text-indigo-400">{coveragePercentage}%</span>
-                </div>
-                <div className="w-full bg-white/10 h-2 rounded-full overflow-hidden">
-                  <div 
-                    className={`h-full rounded-full transition-all duration-500 ${
-                      coveragePercentage >= 100 ? 'bg-emerald-500' : 'bg-indigo-500'
-                    }`} 
-                    style={{ width: `${coveragePercentage}%` }}
-                  />
-                </div>
-              </div>
-
-              {coveragePercentage < 100 ? (
-                <div className="bg-amber-500/10 border border-amber-500/20 p-4 rounded-2xl flex items-start gap-3 mt-4">
-                  <AlertTriangle className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
-                  <div>
-                    <p className="text-xs font-bold text-amber-400">Trésorerie Insuffisante</p>
-                    <p className="text-[11px] text-slate-400 leading-relaxed mt-0.5">
-                      Il manque <span className="text-white font-bold">{missingAmount.toLocaleString()} MAD</span> dans votre solde caisse pour honorer les approvisionnements de Butagaz à l'échéance.
-                    </p>
-                  </div>
-                </div>
-              ) : (
-                <div className="bg-emerald-500/10 border border-emerald-500/20 p-4 rounded-2xl flex items-start gap-3 mt-4">
-                  <CheckCircle className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
-                  <div>
-                    <p className="text-xs font-bold text-emerald-400">Trésorerie Solvable</p>
-                    <p className="text-[11px] text-slate-500 leading-relaxed mt-0.5">
-                      Fonds de caisse suffisants pour régler Butagaz au montant cumulé de {pendingOrdersTotal.toLocaleString()} MAD.
-                    </p>
-                  </div>
-                </div>
-              )}
-
-              {pendingOrdersTotal > 0 && (
-                <button
-                  type="button"
-                  onClick={handleSettleSupplierPayment}
-                  disabled={realCashDisponible < pendingOrdersTotal}
-                  className="w-full bg-blue-600 hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold h-11 rounded-xl transition-colors text-sm flex items-center justify-center gap-2 mt-4 cursor-pointer"
-                >
-                  <Banknote className="w-4 h-4" />
-                  Régler l'échéance
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* Category Reference Tariffs Card */}
-          <div className="bg-white rounded-[2rem] border border-slate-200 shadow-sm overflow-hidden flex flex-col">
-            <div className="p-6 border-b border-slate-200 bg-slate-50 flex items-center gap-3">
-              <Sliders className="w-5 h-5 text-indigo-600" />
-              <div>
-                <h3 className="font-semibold text-slate-900 text-[15px]">Tarifs de Référence</h3>
-                <p className="text-xs text-slate-500 mt-0.5">Ajustement du barème Butagaz</p>
-              </div>
-            </div>
-
-            <div className="p-6 space-y-6">
-              
-              <div className="space-y-2">
-                {['3Kg', '12Kg', '34Kg'].map(cat => {
-                  const price = getCategoryPrice(cat);
-                  return (
-                    <div key={cat} className="flex justify-between items-center py-2.5 px-3 bg-slate-50 rounded-xl border border-slate-100">
-                      <span className="text-xs font-black text-slate-700">{cat} Butagaz</span>
-                      <span className="text-xs font-extrabold text-indigo-600">{price} MAD / unité</span>
-                    </div>
                   );
                 })}
-              </div>
-
-              {/* Price configuration form */}
-              <form onSubmit={handleUpdatePriceConfig} className="space-y-4 pt-4 border-t border-slate-100">
-                <h4 className="text-sm font-semibold text-slate-900 mb-2">Modifier un tarif d'achat</h4>
-                <div className="grid grid-cols-2 gap-3 text-xs">
-                  <div>
-                    <label className="block text-[9px] font-bold text-slate-500 uppercase tracking-wide mb-1">Catégorie</label>
-                    <select 
-                      value={editingPrice.category}
-                      onChange={e => {
-                        const cat = e.target.value;
-                        setEditingPrice({
-                          ...editingPrice,
-                          category: cat,
-                          price: getCategoryPrice(cat).toString()
-                        });
-                      }}
-                      className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-slate-50 font-semibold cursor-pointer"
-                    >
-                      <option value="3Kg">3Kg</option>
-                      <option value="12Kg">12Kg</option>
-                      <option value="34Kg">34Kg</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-[9px] font-bold text-slate-500 uppercase tracking-wide mb-1">Tarif (MAD)</label>
-                    <input 
-                      type="number" 
-                      required 
-                      min="0" 
-                      placeholder="Montant"
-                      value={editingPrice.price}
-                      onChange={e => setEditingPrice({...editingPrice, price: e.target.value})}
-                      className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-slate-50 font-semibold text-slate-900 focus:bg-white" 
-                    />
-                  </div>
-                </div>
-                <button
-                  type="submit"
-                  className="w-full py-2.5 bg-blue-600 text-white font-semibold text-sm rounded-xl hover:bg-blue-700 transition-colors cursor-pointer"
-                >
-                  Mettre à jour le prix
-                </button>
-              </form>
-
-            </div>
+              </tbody>
+            </table>
+            {visible.length > 25 && !showAll && <button type="button" onClick={() => setShowAll(true)} className="w-full border-t border-slate-100 py-2.5 text-sm font-medium text-blue-600 hover:bg-slate-50">Afficher les {visible.length - 25} plus anciens</button>}
           </div>
-
-          {/* Daily synthesis tracker card */}
-          <div className="bg-white rounded-[2rem] border border-slate-200 shadow-sm overflow-hidden flex flex-col">
-            <div className="p-6 border-b border-slate-200 bg-slate-50 flex flex-col gap-3">
-              <div className="flex items-center gap-3">
-                <Calendar className="w-5 h-5 text-indigo-600" />
-                <div>
-                  <h3 className="font-semibold text-slate-900 text-[15px]">Aperçu par Jour</h3>
-                  <p className="text-xs text-slate-500 mt-0.5">Bilan quotidien</p>
-                </div>
-              </div>
-              
-              <input 
-                type="date" 
-                value={selectedDate}
-                onChange={e => setSelectedDate(e.target.value)}
-                className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white font-semibold text-xs text-slate-800 shadow-xs" 
-              />
-            </div>
-
-            <div className="p-6 space-y-4">
-              <div className="bg-indigo-50/50 p-4 rounded-xl border border-indigo-100 flex justify-between items-center">
-                <div>
-                  <p className="text-[9px] text-slate-500 font-bold uppercase tracking-wider">Total Commandes ({selectedDate})</p>
-                  <p className="text-lg font-black text-slate-900 mt-1">{selectedDateTotalAmount.toLocaleString()} MAD</p>
-                </div>
-                <span className="text-[10px] font-black px-2 py-0.5 bg-indigo-100 text-indigo-700 rounded-md">
-                  {ordersOnSelectedDate.length} BON(S)
-                </span>
-              </div>
-
-              <div className="space-y-2">
-                <h4 className="text-[9px] font-black text-slate-400 uppercase tracking-wider">Détail par Bouteille :</h4>
-                {selectedDateCategoryBreakdown.length === 0 ? (
-                  <p className="text-xs text-slate-400 italic py-2 text-center">Aucune commande formulée sur ce jour.</p>
-                ) : (
-                  selectedDateCategoryBreakdown.map(([cat, info]) => (
-                    <div key={cat} className="flex justify-between items-center py-2 px-3 bg-slate-50 rounded-xl border border-slate-100 text-xs">
-                      <div className="flex flex-col">
-                        <span className="font-black text-slate-800">{cat}</span>
-                        <span className="text-[8px] font-black text-slate-400 uppercase">{info.quantity} unités de gaz</span>
-                      </div>
-                      <span className="font-black text-slate-900">{info.total.toLocaleString()} MAD</span>
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
-          </div>
-
-        </div>
-
-      </div>
-
+        )}
+      </Card>
     </div>
   );
 }

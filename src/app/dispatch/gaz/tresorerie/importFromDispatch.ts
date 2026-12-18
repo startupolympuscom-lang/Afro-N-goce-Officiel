@@ -105,23 +105,25 @@ export function importFromDispatch(base: SimScenario, data: DispatchData, today 
     notes.push(`Créances en retard : ${fmt(overdueTotal)} de ventes à crédit plus anciennes non payées. Ajoutez dans « Autres rentrées d'argent » la part que vous pensez recouvrer ce mois-ci.`);
   }
 
-  // 2. Gas suppliers (orders are not split by company)
-  if (all) {
+  // 2. Gas suppliers (orders placed before companies were recorded on them only count for "all companies")
+  const supplierOf = (c: GazCommande) => c.supplierName || c.supplierId || 'Fournisseur gaz';
+  const ordersOfScope = data.commandes.filter((c) => all || c.company === base.company);
+  if (all || ordersOfScope.length) {
     const bySupplier = new Map<string, number>();
-    data.commandes.filter((c) => inWindow(c.date)).forEach((c) => bySupplier.set(c.supplierId || 'Fournisseur gaz', (bySupplier.get(c.supplierId || 'Fournisseur gaz') ?? 0) + c.totalPrice));
+    ordersOfScope.filter((c) => inWindow(c.date)).forEach((c) => bySupplier.set(supplierOf(c), (bySupplier.get(supplierOf(c)) ?? 0) + c.totalPrice));
     bySupplier.forEach((total, supplier) => {
       fill('fournisseur_gaz', Math.round(total * scale), { supplier, label: 'Paiement gaz' });
       notes.push(`Achats gaz ${supplier} : ${fmt(total)} ${periodLabel}, soit ${fmt(total * scale)} sur le mois (réglés jusqu'ici les lundis et jeudis).`);
     });
     const unpaid = new Map<string, number>();
-    data.commandes.filter((c) => c.status === 'non payé' && c.date.slice(0, 10) < ymd(monthStart))
-      .forEach((c) => unpaid.set(c.supplierId || 'Fournisseur gaz', (unpaid.get(c.supplierId || 'Fournisseur gaz') ?? 0) + c.totalPrice));
+    ordersOfScope.filter((c) => c.status === 'non payé' && c.date.slice(0, 10) < ymd(monthStart))
+      .forEach((c) => unpaid.set(supplierOf(c), (unpaid.get(supplierOf(c)) ?? 0) + c.totalPrice));
     unpaid.forEach((total, supplier) => {
       scenario.depenses.push(newDepense(n, { id: `imp-${nanoid(8)}`, label: 'Arriérés gaz (commandes non payées)', supplier, category: 'fournisseur_gaz', monthlyAmount: Math.round(total), days: [1], oneOff: true, source: 'import' }));
       notes.push(`Arriérés ${supplier} : ${fmt(total)} de commandes non payées, ajoutés comme échéance à placer.`);
     });
   } else {
-    notes.push("Les commandes gaz ne sont pas rattachées à une société : saisissez le paiement gaz de cette société à la main.");
+    notes.push("Aucune commande gaz enregistrée pour cette société : saisissez son paiement gaz à la main.");
   }
 
   // 3. Gasoil: fuel bought at stations (monthly average) and internal station deliveries (same dates)
