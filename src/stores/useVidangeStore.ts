@@ -1,4 +1,6 @@
 import { create } from 'zustand';
+import type { FleetDocRef } from '../lib/fleetDocuments';
+
 import { postgresStorage } from '../lib/postgresStorage';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import { immer } from 'zustand/middleware/immer';
@@ -36,6 +38,7 @@ export interface Vidange {
   filters?: VidangeFilter[];
   cout: number;
   notes?: string;
+  documents?: FleetDocRef[];
 }
 
 interface VidangeStore {

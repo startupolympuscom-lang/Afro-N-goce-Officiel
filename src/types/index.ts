@@ -1,3 +1,4 @@
+import type { FleetDocRef } from '../lib/fleetDocuments'
 export type Role = 'super_admin' | 'admin' | 'chef_de_parc' | 'vendeur_comptoir' | 'stock_superviseur'
 
 export interface User {
@@ -116,6 +117,7 @@ export interface TicketCarburant {
   lPour100km?: number
   notes?: string
   createdAt: string
+  documents?: FleetDocRef[]
 }
 
 export interface StationInterne {
@@ -132,6 +134,7 @@ export interface ApprovisionnementStation {
   prixParLitre: number
   coutTotal: number
   stockAvant?: number
+  documents?: FleetDocRef[]
 }
 
 export type TypeMaintenance = 'preventive' | 'corrective' | 'urgence'

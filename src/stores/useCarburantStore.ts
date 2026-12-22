@@ -1,4 +1,6 @@
 import { create } from 'zustand';
+import type { FleetDocRef } from '../lib/fleetDocuments';
+
 import { postgresStorage } from '../lib/postgresStorage';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import { immer } from 'zustand/middleware/immer';
@@ -10,9 +12,10 @@ interface CarburantStore {
   stationInterne: StationInterne;
   addTicket: (data: Omit<TicketCarburant, 'id' | 'createdAt' | 'reference'>) => TicketCarburant;
   deleteTicket: (id: string) => void;
-  updateStationStock: (volume: number, type: 'add' | 'remove', details?: { fournisseur: string, prixParLitre: number, coutTotal: number, date?: string }) => void;
+  updateTicketDocuments: (id: string, documents?: FleetDocRef[]) => void;
+  updateStationStock: (volume: number, type: 'add' | 'remove', details?: { fournisseur: string, prixParLitre: number, coutTotal: number, date?: string, documents?: FleetDocRef[] }) => void;
   resetStationStock: () => void;
-  updateStationSupply: (id: string, updatedData: { date: string; volume: number; fournisseur: string; prixParLitre: number; coutTotal: number }) => void;
+  updateStationSupply: (id: string, updatedData: { date: string; volume: number; fournisseur: string; prixParLitre: number; coutTotal: number; documents?: FleetDocRef[] }) => void;
   deleteStationSupply: (id: string) => void;
 }
 
@@ -42,6 +45,10 @@ export const useCarburantStore = create<CarburantStore>()(
         
         return ticket;
       },
+      updateTicketDocuments: (id, documents) => set(state => {
+        const t = state.tickets.find(x => x.id === id);
+        if (t) t.documents = documents;
+      }),
       deleteTicket: (id) => set(state => {
         const ticket = state.tickets.find(t => t.id === id);
         if (ticket && ticket.lieu === 'interne') {
@@ -60,7 +67,8 @@ export const useCarburantStore = create<CarburantStore>()(
             fournisseur: details?.fournisseur || 'N/A',
             prixParLitre: details?.prixParLitre || 0,
             coutTotal: details?.coutTotal || 0,
-            stockAvant: currentStockBefore
+            stockAvant: currentStockBefore,
+            ...(details?.documents ? { documents: details.documents } : {}),
           });
         } else {
           state.stationInterne.stockActuel -= volume;
@@ -80,6 +88,7 @@ export const useCarburantStore = create<CarburantStore>()(
           item.fournisseur = updatedData.fournisseur;
           item.prixParLitre = updatedData.prixParLitre;
           item.coutTotal = updatedData.coutTotal;
+          if ('documents' in updatedData) item.documents = updatedData.documents;
         }
       }),
       deleteStationSupply: (id) => set(state => {

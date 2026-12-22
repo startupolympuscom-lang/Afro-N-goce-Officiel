@@ -4,6 +4,9 @@ import { useAuthStore } from '../../../stores/useAuthStore';
 import { usePrestataireStore } from '../../../stores/usePrestataireStore';
 import { Package, Plus, Search, Filter, Trash2, Edit2, AlertTriangle } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { DocumentsField } from '../../../components/fleet/DocumentsField';
+import { DocBadges } from '../../../components/fleet/DocBadges';
+import { cleanFleetDocs, type FleetDocRef } from '../../../lib/fleetDocuments';
 
 export default function MagasinPage() {
   const { items, addItem, updateItem, deleteItem, addStock } = useMagasinStore();
@@ -24,11 +27,13 @@ export default function MagasinPage() {
   const [unitPrice, setUnitPrice] = useState<number | ''>('');
   const [supplierId, setSupplierId] = useState('');
   const [reference, setReference] = useState('');
+  const [documents, setDocuments] = useState<FleetDocRef[]>([]);
 
   // Stock Form State
   const [stockItemId, setStockItemId] = useState('');
   const [stockQty, setStockQty] = useState(1);
   const [stockReason, setStockReason] = useState('Nouvel arrivage');
+  const [stockDocuments, setStockDocuments] = useState<FleetDocRef[]>([]);
 
   const canManage = user?.role === 'super_admin' || user?.role === 'admin' || user?.role === 'chef_de_parc';
 
@@ -40,6 +45,7 @@ export default function MagasinPage() {
     setUnitPrice('');
     setSupplierId('');
     setReference('');
+    setDocuments([]);
   };
 
   const openAddForm = () => {
@@ -55,6 +61,7 @@ export default function MagasinPage() {
     setUnitPrice(item.unitPrice);
     setSupplierId(item.supplierId || '');
     setReference(item.reference || '');
+    setDocuments(item.documents || []);
     setIsDrawerOpen(true);
   };
   
@@ -62,6 +69,7 @@ export default function MagasinPage() {
     setStockItemId(item.id);
     setStockQty(1);
     setStockReason('Nouvel arrivage');
+    setStockDocuments([]);
     setIsStockDrawerOpen(true);
   };
 
@@ -74,6 +82,7 @@ export default function MagasinPage() {
       unitPrice: Number(unitPrice),
       supplierId: supplierId || undefined,
       reference: reference || undefined,
+      documents: cleanFleetDocs(documents),
     };
 
     if (editingId) {
@@ -89,7 +98,7 @@ export default function MagasinPage() {
   const handleAddStock = (e: React.FormEvent) => {
     e.preventDefault();
     if (stockItemId && stockQty > 0) {
-      addStock(stockItemId, stockQty, stockReason);
+      addStock(stockItemId, stockQty, stockReason, cleanFleetDocs(stockDocuments));
     }
     setIsStockDrawerOpen(false);
   };
@@ -193,6 +202,7 @@ export default function MagasinPage() {
                       <td className="px-6 py-4">
                         <div className="font-bold text-text-primary">{item.name}</div>
                         {item.reference && <div className="text-text-muted text-xs">Réf: {item.reference}</div>}
+                        <DocBadges docs={item.documents} />
                       </td>
                       <td className="px-6 py-4">
                         <span className="px-2.5 py-1 bg-surface-2 rounded-md text-text-secondary text-xs font-medium capitalize">
@@ -264,7 +274,7 @@ export default function MagasinPage() {
               animate={{ x: 0 }}
               exit={{ x: '100%' }}
               transition={{ type: 'spring', damping: 30, stiffness: 300 }}
-              className="fixed top-0 right-0 h-full w-full max-w-md bg-surface shadow-2xl z-50 flex flex-col border-l border-border"
+              className="fixed top-0 right-0 h-full w-full max-w-lg bg-surface shadow-2xl z-50 flex flex-col border-l border-border"
             >
               <div className="p-6 border-b border-border flex items-center justify-between">
                 <h2 className="text-xl font-bold text-text-primary flex items-center gap-2">
@@ -338,6 +348,8 @@ export default function MagasinPage() {
                     </select>
                   </div>
 
+                  <DocumentsField value={documents} onChange={setDocuments} defaultFournisseurId={supplierId} hint="Facture, bon de commande ou devis de cet achat. Les documents saisis apparaissent dans Correspondance." />
+
                   <div className="pt-6 border-t flex gap-3">
                     <button type="button" onClick={() => setIsDrawerOpen(false)} className="flex-1 px-4 py-3 border rounded-xl font-bold">Annuler</button>
                     <button type="submit" className="flex-1 px-4 py-3 bg-primary text-white rounded-xl font-bold hover:bg-primary-hover">Enregistrer</button>
@@ -360,22 +372,23 @@ export default function MagasinPage() {
             />
             <motion.div 
               initial={{ x: '100%' }} animate={{ x: 0 }} exit={{ x: '100%' }}
-              className="fixed top-0 right-0 h-full w-full max-w-sm bg-surface shadow-2xl z-50 flex flex-col border-l border-border"
+              className="fixed top-0 right-0 h-full w-full max-w-lg bg-surface shadow-2xl z-50 flex flex-col border-l border-border"
             >
               <div className="p-6 border-b flex items-center justify-between">
                 <h2 className="text-xl font-bold">Entrée en Stock</h2>
                 <button onClick={() => setIsStockDrawerOpen(false)}>✕</button>
               </div>
-              <div className="p-6">
+              <div className="flex-1 overflow-y-auto p-6">
                 <form onSubmit={handleAddStock} className="space-y-4">
                   <div>
                     <label className="block font-medium mb-1">Quantité à ajouter</label>
                     <input type="number" min="1" required value={stockQty} onChange={e=>setStockQty(Number(e.target.value))} className="w-full h-11 px-4 rounded border bg-surface focus:border-primary" />
                   </div>
                   <div>
-                    <label className="block font-medium mb-1">Motif / Facture</label>
+                    <label className="block font-medium mb-1">Motif</label>
                     <input required value={stockReason} onChange={e=>setStockReason(e.target.value)} className="w-full h-11 px-4 rounded border bg-surface focus:border-primary" />
                   </div>
+                  <DocumentsField value={stockDocuments} onChange={setStockDocuments} defaultFournisseurId={items.find((i) => i.id === stockItemId)?.supplierId} hint="Facture, bon de commande ou devis de cet arrivage." />
                   <button type="submit" className="w-full bg-success text-white py-3 rounded-lg font-bold">Ajouter</button>
                 </form>
               </div>

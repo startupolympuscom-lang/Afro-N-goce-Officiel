@@ -17,6 +17,7 @@ import {
   MapPin,
   Trash2,
   Printer,
+  FileText,
   Settings,
   ChevronRight,
   ChevronDown,
@@ -26,6 +27,9 @@ import {
 } from 'lucide-react';
 import { formatMAD, formatDate, formatDatetime } from '../../../lib/formatters';
 import { motion, AnimatePresence } from 'motion/react';
+import { DocumentsField } from '../../../components/fleet/DocumentsField';
+import { DocumentsModal } from '../../../components/fleet/DocumentsModal';
+import { cleanFleetDocs, type FleetDocRef } from '../../../lib/fleetDocuments';
 import { AfroNegoceLogo } from '../../../components/Logo';
 
 export default function CarburantPage() {
@@ -94,6 +98,10 @@ export default function CarburantPage() {
   const [prestataireId, setPrestataireId] = useState('');
   const [typeCarburant, setTypeCarburant] = useState<'diesel' | 'essence'>('diesel');
   const [notes, setNotes] = useState('');
+  const [ticketDocs, setTicketDocs] = useState<FleetDocRef[]>([]);
+  const [docsTicketId, setDocsTicketId] = useState<string | null>(null);
+  const [approvDocs, setApprovDocs] = useState<FleetDocRef[]>([]);
+  const [editApprovDocs, setEditApprovDocs] = useState<FleetDocRef[]>([]);
 
   // Approvisionner form state
   const [approvVolume, setApprovVolume] = useState<string>('');
@@ -313,7 +321,8 @@ export default function CarburantPage() {
       lieu,
       prestataireId: lieu === 'externe' ? prestataireId : undefined,
       typeCarburant,
-      notes
+      notes,
+      documents: cleanFleetDocs(ticketDocs),
     };
     const addedTicket = addTicket(newTicket);
 
@@ -353,6 +362,7 @@ export default function CarburantPage() {
     setPrestataireId('');
     setTypeCarburant('diesel');
     setNotes('');
+    setTicketDocs([]);
   };
 
   const handleDelete = (id: string) => {
@@ -370,8 +380,10 @@ export default function CarburantPage() {
         fournisseur: approvFournisseur || 'Station Interne',
         prixParLitre: prixLitreValue,
         coutTotal: volumeValue * prixLitreValue,
-        date: new Date(approvDate).toISOString()
+        date: new Date(approvDate).toISOString(),
+        documents: cleanFleetDocs(approvDocs),
       });
+      setApprovDocs([]);
       setIsApprovisionnerModalOpen(false);
       setApprovVolume('');
       setApprovFournisseur('');
@@ -386,6 +398,7 @@ export default function CarburantPage() {
     setEditApprovFournisseur(item.fournisseur);
     setEditApprovVolume(item.volume.toString());
     setEditApprovPrixLitre(item.prixParLitre.toString());
+    setEditApprovDocs(item.documents || []);
   };
 
   const handleUpdateSupply = (e: React.FormEvent) => {
@@ -412,7 +425,8 @@ export default function CarburantPage() {
       volume: parsedVolume,
       fournisseur: editApprovFournisseur,
       prixParLitre: parsedPrixLitre,
-      coutTotal: parsedVolume * parsedPrixLitre
+      coutTotal: parsedVolume * parsedPrixLitre,
+      documents: cleanFleetDocs(editApprovDocs),
     });
     
     toast.success("Approvisionnement mis à jour avec succès !");
@@ -766,6 +780,19 @@ export default function CarburantPage() {
                                                 <button
                                                   onClick={(e) => {
                                                     e.stopPropagation();
+                                                    setDocsTicketId(t.id);
+                                                  }}
+                                                  title={t.documents?.length ? t.documents.map(d => d.numero).join(', ') : 'Facture, bon de commande, devis'}
+                                                  aria-label="Documents du ticket"
+                                                  className={`p-1.5 transition-colors hover:text-primary ${t.documents?.length ? 'text-primary' : 'text-text-muted'}`}
+                                                >
+                                                  <FileText className="w-3.5 h-3.5" />
+                                                </button>
+                                              )}
+                                              {canManage && (
+                                                <button
+                                                  onClick={(e) => {
+                                                    e.stopPropagation();
                                                     handleDelete(t.id);
                                                   }}
                                                   className="p-1.5 text-text-muted hover:text-error transition-colors"
@@ -996,7 +1023,7 @@ export default function CarburantPage() {
               animate={{ x: 0 }}
               exit={{ x: '100%' }}
               transition={{ type: 'spring', damping: 30, stiffness: 300 }}
-              className="fixed top-0 right-0 h-full w-full max-w-md bg-surface shadow-2xl z-50 flex flex-col border-l border-border"
+              className="fixed top-0 right-0 h-full w-full max-w-lg bg-surface shadow-2xl z-50 flex flex-col border-l border-border"
             >
               <div className="p-6 border-b border-border flex items-center justify-between bg-surface">
                 <h2 className="text-xl font-bold text-text-primary flex items-center gap-2">
@@ -1225,6 +1252,8 @@ export default function CarburantPage() {
                       placeholder="Observations..."
                     ></textarea>
                   </div>
+
+                  <DocumentsField value={ticketDocs} onChange={setTicketDocs} defaultFournisseurId={lieu === 'externe' ? prestataireId : undefined} defaultDate={date ? String(date).slice(0, 10) : undefined} />
                 </form>
               </div>
 
@@ -1263,7 +1292,7 @@ export default function CarburantPage() {
               initial={{ opacity: 0, scale: 0.95, y: 20 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 20 }}
-              className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-full max-w-md bg-surface rounded-xl shadow-2xl z-50 overflow-hidden"
+              className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[calc(100%-2rem)] max-w-xl bg-surface rounded-xl shadow-2xl z-50 overflow-hidden"
             >
               <div className="p-6 border-b border-border flex items-center justify-between bg-surface">
                 <h2 className="text-xl font-bold text-text-primary flex items-center gap-2">
@@ -1278,7 +1307,7 @@ export default function CarburantPage() {
                 </button>
               </div>
               
-              <div className="p-6">
+              <div className="max-h-[70vh] overflow-y-auto p-6">
                 <form id="approvisionner-form" onSubmit={handleApprovisionner} className="space-y-6">
                   <div className="bg-surface-2 p-4 rounded-xl border border-border mb-6">
                     <div className="flex justify-between text-sm mb-2">
@@ -1356,6 +1385,8 @@ export default function CarburantPage() {
                       {formatMAD((parseFloat(approvVolume) || 0) * (parseFloat(approvPrixLitre) || 0))}
                     </span>
                   </div>
+
+                  <DocumentsField value={approvDocs} onChange={setApprovDocs} defaultDate={approvDate} hint="Facture ou bon de livraison/commande du fournisseur de gasoil." />
                 </form>
               </div>
 
@@ -1485,7 +1516,7 @@ export default function CarburantPage() {
               initial={{ opacity: 0, scale: 0.95, y: 20 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 20 }}
-              className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-full max-w-md bg-surface rounded-xl shadow-2xl z-[70] overflow-hidden"
+              className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[calc(100%-2rem)] max-w-xl bg-surface rounded-xl shadow-2xl z-[70] overflow-hidden"
             >
               <div className="p-6 border-b border-border flex items-center justify-between bg-surface">
                 <h2 className="text-xl font-bold text-text-primary flex items-center gap-2">
@@ -1500,7 +1531,7 @@ export default function CarburantPage() {
                 </button>
               </div>
               
-              <div className="p-6">
+              <div className="max-h-[70vh] overflow-y-auto p-6">
                 <form id="edit-approvisionnement-form" onSubmit={handleUpdateSupply} className="space-y-6">
                   <div className="grid grid-cols-2 gap-4">
                     <div>
@@ -1564,6 +1595,8 @@ export default function CarburantPage() {
                       {formatMAD((parseFloat(editApprovVolume) || 0) * (parseFloat(editApprovPrixLitre) || 0))}
                     </span>
                   </div>
+
+                  <DocumentsField value={editApprovDocs} onChange={setEditApprovDocs} defaultDate={editApprovDate} />
                 </form>
               </div>
 
@@ -1674,6 +1707,20 @@ export default function CarburantPage() {
           </div>
         </div>
       )}
+      {docsTicketId && (() => {
+        const t = tickets.find(x => x.id === docsTicketId);
+        if (!t) return null;
+        return (
+          <DocumentsModal
+            subtitle={`${t.reference} — ${vehicules.find(v => v.id === t.vehiculeId)?.immatriculation || ''} · ${formatMAD(t.coutTotal)}`}
+            initial={t.documents}
+            defaultFournisseurId={t.prestataireId}
+            defaultDate={t.dateHeure.slice(0, 10)}
+            onClose={() => setDocsTicketId(null)}
+            onSave={(docs) => { useCarburantStore.getState().updateTicketDocuments(t.id, docs); setDocsTicketId(null); }}
+          />
+        );
+      })()}
     </div>
   );
 }

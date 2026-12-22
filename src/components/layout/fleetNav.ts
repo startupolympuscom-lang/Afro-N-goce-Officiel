@@ -19,6 +19,7 @@ import {
   History,
   Settings,
   type LucideIcon,
+  FileStack,
 } from 'lucide-react';
 import { Role } from '../../types';
 
@@ -62,6 +63,7 @@ export const FLEET_NAV: FleetNavSection[] = [
       { name: 'Magasin & Stock', path: '/flotte/magasin', icon: Store, roles: ALL },
       { name: 'Leasing', path: '/flotte/leasing', icon: CreditCard, roles: ALL },
       { name: 'Charges variables', path: '/flotte/charges-variables', icon: Wallet, roles: ALL },
+      { name: 'Correspondance', path: '/flotte/correspondance', icon: FileStack, roles: ALL },
     ],
   },
   {

@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { postgresStorage } from '../lib/postgresStorage';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import { immer } from 'zustand/middleware/immer';
+import type { FleetDocRef } from '../lib/fleetDocuments';
 
 export type PneuPosition = 'avant_gauche' | 'avant_droit' | 'arriere_gauche_ext' | 'arriere_gauche_int' | 'arriere_droit_ext' | 'arriere_droit_int' | 'secours';
 export type PneuStatus = 'neuf' | 'bon' | 'moyen' | 'use' | 'a_remplacer';
@@ -20,6 +21,10 @@ export interface Pneu {
   cout: number;
   fournisseurId?: string;
   numeroCommande?: string;
+  /** Tyres fitted together (same visit) share this id. */
+  montageId?: string;
+  /** Optional facture / bon de commande / devis of the fitting. */
+  documents?: FleetDocRef[];
 }
 
 interface PneuState {

@@ -13,9 +13,15 @@ import {
 import { formatMAD, formatDate } from '../../../lib/formatters';
 import { motion, AnimatePresence } from 'motion/react';
 import { DatePicker } from '../../../components/ui/DatePicker';
+import { DocumentsField } from '../../../components/fleet/DocumentsField';
+import { DocBadges } from '../../../components/fleet/DocBadges';
+import { DocumentsModal } from '../../../components/fleet/DocumentsModal';
+import { FileText } from 'lucide-react';
+import { cleanFleetDocs, type FleetDocRef } from '../../../lib/fleetDocuments';
 
 export default function ChargesVariablesPage() {
-  const { charges, addCharge, deleteCharge } = useChargeVariableStore();
+  const { charges, addCharge, deleteCharge, updateCharge } = useChargeVariableStore();
+  const [docsFor, setDocsFor] = useState<string | null>(null);
   const vehicules = useVehiculeStore(s => s.vehicules);
   const user = useAuthStore(s => s.user);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
@@ -28,6 +34,7 @@ export default function ChargesVariablesPage() {
   const [date, setDate] = useState('');
   const [description, setDescription] = useState('');
   const [montant, setMontant] = useState(0);
+  const [documents, setDocuments] = useState<FleetDocRef[]>([]);
 
   const handleAddCharge = (e: React.FormEvent) => {
     e.preventDefault();
@@ -35,7 +42,8 @@ export default function ChargesVariablesPage() {
       vehiculeId,
       date: new Date(date).toISOString(),
       description,
-      montant
+      montant: Number.isFinite(montant) ? montant : 0,
+      documents: cleanFleetDocs(documents),
     });
     setIsDrawerOpen(false);
     // Reset form
@@ -43,6 +51,7 @@ export default function ChargesVariablesPage() {
     setDate('');
     setDescription('');
     setMontant(0);
+    setDocuments([]);
   };
 
   const handleDelete = (id: string) => {
@@ -126,10 +135,18 @@ export default function ChargesVariablesPage() {
                         <div className="font-medium text-text-primary">{vehicule?.immatriculation}</div>
                         <div className="text-text-muted text-xs">{vehicule?.marque} {vehicule?.modele}</div>
                       </td>
-                      <td className="px-6 py-4">{c.description}</td>
+                      <td className="px-6 py-4">{c.description}<DocBadges docs={c.documents} /></td>
                       <td className="px-6 py-4 text-right font-medium text-text-primary">{formatMAD(c.montant)}</td>
                       {canManage && (
-                        <td className="px-6 py-4 text-right">
+                        <td className="px-6 py-4 text-right whitespace-nowrap">
+                          <button
+                            onClick={() => setDocsFor(c.id)}
+                            className={`p-2 rounded-lg transition-colors hover:bg-primary/10 ${c.documents?.length ? 'text-primary' : 'text-text-muted hover:text-primary'}`}
+                            title="Facture, bon de commande, devis"
+                            aria-label="Documents de la charge"
+                          >
+                            <FileText className="w-4 h-4" />
+                          </button>
                           <button
                             onClick={() => handleDelete(c.id)}
                             className="p-2 text-text-muted hover:text-error hover:bg-error/10 rounded-lg transition-colors"
@@ -230,6 +247,8 @@ export default function ChargesVariablesPage() {
                       className="w-full h-11 px-4 rounded-lg border border-border bg-surface focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all" 
                     />
                   </div>
+
+                  <DocumentsField value={documents} onChange={setDocuments} defaultDate={date} />
                 </form>
               </div>
 
@@ -252,6 +271,21 @@ export default function ChargesVariablesPage() {
           </>
         )}
       </AnimatePresence>
+
+      {docsFor && (() => {
+        const c = charges.find((x) => x.id === docsFor);
+        if (!c) return null;
+        const v = vehicules.find((x) => x.id === c.vehiculeId);
+        return (
+          <DocumentsModal
+            subtitle={`${v?.immatriculation || ''} — ${c.description} · ${formatMAD(c.montant)}`}
+            initial={c.documents}
+            defaultDate={c.date.slice(0, 10)}
+            onClose={() => setDocsFor(null)}
+            onSave={(docs) => { updateCharge(c.id, { documents: docs }); setDocsFor(null); }}
+          />
+        );
+      })()}
     </div>
   );
 }

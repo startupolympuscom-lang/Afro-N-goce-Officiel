@@ -1,4 +1,6 @@
 import { create } from 'zustand';
+import type { FleetDocRef } from '../lib/fleetDocuments';
+
 import { postgresStorage } from '../lib/postgresStorage';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import { immer } from 'zustand/middleware/immer';
@@ -15,6 +17,8 @@ export interface MagasinItem {
   supplierId?: string;
   dateAdded: string;
   reference?: string;
+  /** Documents of the first purchase (entered with the item). */
+  documents?: FleetDocRef[];
 }
 
 export interface MagasinTransaction {
@@ -25,6 +29,7 @@ export interface MagasinTransaction {
   date: string;
   reason: string; // e.g. "Achat", "Vidange #123", "Maintenance #456"
   vehiculeId?: string;
+  documents?: FleetDocRef[];
 }
 
 interface MagasinState {
@@ -33,7 +38,7 @@ interface MagasinState {
   addItem: (item: Omit<MagasinItem, 'id' | 'dateAdded'>) => void;
   updateItem: (id: string, item: Partial<MagasinItem>) => void;
   deleteItem: (id: string) => void;
-  addStock: (itemId: string, quantity: number, reason?: string) => void;
+  addStock: (itemId: string, quantity: number, reason?: string, documents?: FleetDocRef[]) => void;
   removeStock: (itemId: string, quantity: number, reason: string, vehiculeId?: string) => void;
 }
 
@@ -61,7 +66,7 @@ export const useMagasinStore = create<MagasinState>()(
         set((state) => {
           state.items = state.items.filter((i) => i.id !== id);
         }),
-      addStock: (itemId, quantity, reason = 'Achat / Entrée') =>
+      addStock: (itemId, quantity, reason = 'Achat / Entrée', documents) =>
         set((state) => {
           const index = state.items.findIndex((i) => i.id === itemId);
           if (index !== -1) {
@@ -73,6 +78,7 @@ export const useMagasinStore = create<MagasinState>()(
               quantity,
               date: new Date().toISOString(),
               reason,
+              ...(documents ? { documents } : {}),
             });
           }
         }),

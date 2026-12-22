@@ -5,7 +5,7 @@ import { Maintenance, getDateCommande, getNumeroCommande } from '../../../stores
 import { DatePicker } from '../../../components/ui/DatePicker';
 import { toDayKey, dayKeyToISO } from '../../../lib/formatters';
 
-export type MaintenanceReferences = Pick<Maintenance, 'numeroCommande' | 'dateCommande' | 'numeroBL' | 'numeroFacture' | 'dateFacture'>;
+export type MaintenanceReferences = Pick<Maintenance, 'numeroCommande' | 'dateCommande' | 'numeroBL' | 'numeroFacture' | 'dateFacture' | 'numeroDevis' | 'dateDevis'>;
 
 interface MaintenanceReferencesModalProps {
   maintenance: Maintenance;
@@ -20,6 +20,8 @@ export function MaintenanceReferencesModal({ maintenance, immatriculation, onClo
   const [numeroBL, setNumeroBL] = useState(maintenance.numeroBL ?? '');
   const [numeroFacture, setNumeroFacture] = useState(maintenance.numeroFacture ?? '');
   const [dateFacture, setDateFacture] = useState(toDayKey(maintenance.dateFacture));
+  const [numeroDevis, setNumeroDevis] = useState(maintenance.numeroDevis ?? '');
+  const [dateDevis, setDateDevis] = useState(toDayKey(maintenance.dateDevis));
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -29,6 +31,8 @@ export function MaintenanceReferencesModal({ maintenance, immatriculation, onClo
       numeroBL: numeroBL.trim() || undefined,
       numeroFacture: numeroFacture.trim() || undefined,
       dateFacture: dayKeyToISO(dateFacture),
+      numeroDevis: numeroDevis.trim() || undefined,
+      dateDevis: numeroDevis.trim() ? dayKeyToISO(dateDevis) : undefined,
     });
   };
 
@@ -53,7 +57,7 @@ export function MaintenanceReferencesModal({ maintenance, immatriculation, onClo
           <div>
             <h2 className="text-xl font-bold text-text-primary flex items-center gap-2">
               <Receipt className="w-5 h-5 text-primary" />
-              Bon de commande, BL & facture
+              Devis, bon de commande, BL & facture
             </h2>
             <p className="text-sm text-text-secondary mt-1">
               {immatriculation} — {maintenance.description}
@@ -67,7 +71,7 @@ export function MaintenanceReferencesModal({ maintenance, immatriculation, onClo
           </button>
         </div>
 
-        <form id="maintenance-references-form" onSubmit={handleSubmit} className="p-6 space-y-5">
+        <form id="maintenance-references-form" onSubmit={handleSubmit} className="p-6 space-y-5 max-h-[65vh] overflow-y-auto">
           <div className="grid grid-cols-2 gap-4">
             <div>
               <label className="block text-sm font-medium text-text-primary mb-1">N° bon de commande</label>
@@ -82,6 +86,23 @@ export function MaintenanceReferencesModal({ maintenance, immatriculation, onClo
             <div>
               <label className="block text-sm font-medium text-text-primary mb-1">Date du bon de commande</label>
               <DatePicker value={dateCommande} onChange={setDateCommande} />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label className="block text-sm font-medium text-text-primary mb-1">N° devis</label>
+              <input
+                type="text"
+                value={numeroDevis}
+                onChange={e => setNumeroDevis(e.target.value)}
+                placeholder="Ex: DEV-2026-031"
+                className={inputClass}
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-text-primary mb-1">Date du devis</label>
+              <DatePicker value={dateDevis} onChange={setDateDevis} />
             </div>
           </div>
 

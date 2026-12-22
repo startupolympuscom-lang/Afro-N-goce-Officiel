@@ -17,6 +17,9 @@ import {
 import { formatMAD, formatDate } from '../../../lib/formatters';
 import { motion, AnimatePresence } from 'motion/react';
 import { DatePicker } from '../../../components/ui/DatePicker';
+import { DocumentsField } from '../../../components/fleet/DocumentsField';
+import { DocBadges } from '../../../components/fleet/DocBadges';
+import { cleanFleetDocs, type FleetDocRef } from '../../../lib/fleetDocuments';
 import { jsPDF } from 'jspdf';
 
 // PDF Ticket Generator for Vidange
@@ -178,6 +181,7 @@ export default function VidangePage() {
   const [coutFiltreGasoil, setCoutFiltreGasoil] = useState<string>('');
   const [coutFiltreAir, setCoutFiltreAir] = useState<string>('');
   const [notes, setNotes] = useState('');
+  const [documents, setDocuments] = useState<FleetDocRef[]>([]);
 
   const [selectedFilters, setSelectedFilters] = useState<VidangeFilter[]>([]);
 
@@ -212,6 +216,7 @@ export default function VidangePage() {
     setCoutFiltreGasoil('');
     setCoutFiltreAir('');
     setNotes('');
+    setDocuments([]);
     setSelectedFilters([]);
   }
 
@@ -232,6 +237,7 @@ export default function VidangePage() {
     setCoutFiltreGasoil(v.coutFiltreGasoil ? String(v.coutFiltreGasoil) : '');
     setCoutFiltreAir(v.coutFiltreAir ? String(v.coutFiltreAir) : '');
     setNotes(v.notes || '');
+    setDocuments(v.documents || []);
     setSelectedFilters(v.filters || []);
     setIsDrawerOpen(true);
   }
@@ -252,7 +258,8 @@ export default function VidangePage() {
       coutHuile: ch,
       filters: selectedFilters,
       cout: totalCout,
-      notes
+      notes,
+      documents: cleanFleetDocs(documents),
     };
 
     if (editingId) {
@@ -586,6 +593,7 @@ export default function VidangePage() {
                       </td>
                       <td className="px-6 py-4 text-right font-bold text-text-primary">
                         {formatMAD(v.cout)}
+                        <DocBadges docs={v.documents} className="mt-1 justify-end" />
                       </td>
                       {canManage && (
                         <td className="px-6 py-4 text-right">
@@ -798,6 +806,8 @@ export default function VidangePage() {
                       placeholder="Remarques..."
                     ></textarea>
                   </div>
+
+                  <DocumentsField value={documents} onChange={setDocuments} defaultDate={date ? String(date).slice(0, 10) : undefined} />
                   
                   <div className="p-3 bg-surface-2 rounded-lg border border-border flex justify-between items-center">
                     <span className="text-sm font-medium text-text-secondary">Total Estimé</span>

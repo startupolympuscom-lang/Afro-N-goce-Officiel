@@ -94,6 +94,8 @@ export default function MaintenancePage() {
   const [numeroBL, setNumeroBL] = useState('');
   const [numeroFacture, setNumeroFacture] = useState('');
   const [dateFacture, setDateFacture] = useState('');
+  const [numeroDevis, setNumeroDevis] = useState('');
+  const [dateDevis, setDateDevis] = useState('');
 
   // Curative parts selection state
   const [piecesList, setPiecesList] = useState<{ partId: string; nom: string; quantite: number; prixUnitaire: number; source: 'magasin' | 'externe'; magasinItemId?: string }[]>([]);
@@ -391,7 +393,9 @@ export default function MaintenancePage() {
       dateCommande: dayKeyToISO(dateCommande),
       numeroBL: numeroBL.trim() || undefined,
       numeroFacture: numeroFacture.trim() || undefined,
-      dateFacture: dayKeyToISO(dateFacture)
+      dateFacture: dayKeyToISO(dateFacture),
+      numeroDevis: numeroDevis.trim() || undefined,
+      dateDevis: numeroDevis.trim() ? dayKeyToISO(dateDevis) : undefined,
     };
 
     const createdRecord = addMaintenance(maintenanceData);
@@ -445,6 +449,8 @@ export default function MaintenancePage() {
     setNumeroBL('');
     setNumeroFacture('');
     setDateFacture('');
+    setNumeroDevis('');
+    setDateDevis('');
     setPiecesList([]);
     setDocumentsList([]);
     setDocName('');
@@ -959,6 +965,23 @@ export default function MaintenancePage() {
                         value={dateCommande}
                         onChange={setDateCommande}
                       />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-sm font-medium text-text-primary mb-1">N° Devis (Optionnel)</label>
+                      <input
+                        type="text"
+                        value={numeroDevis}
+                        onChange={e => setNumeroDevis(e.target.value)}
+                        placeholder="Ex: DEV-2026-031"
+                        className="w-full h-11 px-4 rounded-lg border border-border bg-surface focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium text-text-primary mb-1">Date du Devis</label>
+                      <DatePicker value={dateDevis} onChange={setDateDevis} />
                     </div>
                   </div>
 

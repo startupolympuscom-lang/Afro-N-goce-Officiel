@@ -56,6 +56,7 @@ const LeasingPage = React.lazy(() => import('./app/flotte/leasing/page'));
 const VidangePage = React.lazy(() => import('./app/flotte/vidange/page'));
 const MagasinPage = React.lazy(() => import('./app/flotte/magasin/page'));
 const ChargesVariablesPage = React.lazy(() => import('./app/flotte/charges-variables/page'));
+const CorrespondancePage = React.lazy(() => import('./app/flotte/correspondance/page'));
 const MissionsPage = React.lazy(() => import('./app/flotte/missions/page'));
 const MaintenancePage = React.lazy(() => import('./app/flotte/maintenance/page'));
 const PneusPage = React.lazy(() => import('./app/flotte/pneus/page'));
@@ -162,6 +163,7 @@ export default function App() {
             <Route path="/flotte/vidange" element={<ProtectedRoute allowedRoles={['super_admin', 'admin', 'chef_de_parc']}><VidangePage /></ProtectedRoute>} />
             <Route path="/flotte/magasin" element={<ProtectedRoute allowedRoles={['super_admin', 'admin', 'chef_de_parc']}><MagasinPage /></ProtectedRoute>} />
             <Route path="/flotte/charges-variables" element={<ProtectedRoute allowedRoles={['super_admin', 'admin', 'chef_de_parc']}><ChargesVariablesPage /></ProtectedRoute>} />
+            <Route path="/flotte/correspondance" element={<ProtectedRoute allowedRoles={['super_admin', 'admin', 'chef_de_parc']}><CorrespondancePage /></ProtectedRoute>} />
             <Route path="/flotte/missions" element={<ProtectedRoute allowedRoles={['super_admin', 'admin', 'chef_de_parc']}><MissionsPage /></ProtectedRoute>} />
             <Route path="/flotte/maintenance" element={<ProtectedRoute allowedRoles={['super_admin', 'admin', 'chef_de_parc']}><MaintenancePage /></ProtectedRoute>} />
             <Route path="/flotte/pneus" element={<ProtectedRoute allowedRoles={['super_admin', 'admin', 'chef_de_parc']}><PneusPage /></ProtectedRoute>} />

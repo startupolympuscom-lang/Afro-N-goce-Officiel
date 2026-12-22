@@ -51,6 +51,8 @@ export interface Maintenance {
   numeroBL?: string; // bon de livraison
   numeroFacture?: string;
   dateFacture?: string;
+  numeroDevis?: string;
+  dateDevis?: string;
 }
 
 // Purchase order reference as printed on the PDF (auto-generated when none was entered).

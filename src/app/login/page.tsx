@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuthStore } from '../../stores/useAuthStore';
 import { useUsersStore } from '../../stores/useUsersStore';
 import { Shield, Wrench, Users, Eye, EyeOff, AlertCircle, ArrowLeft } from 'lucide-react';
@@ -25,12 +25,16 @@ export default function LoginPage() {
   const isAuthenticated = useAuthStore(s => s.isAuthenticated);
   const { users, addUser } = useUsersStore();
   const navigate = useNavigate();
+  const location = useLocation();
+  // Back to the page that required the login (e.g. a shared link), otherwise the dashboard.
+  const from = (location.state as { from?: { pathname?: string; search?: string } } | null)?.from;
+  const target = from?.pathname && from.pathname !== '/login' ? `${from.pathname}${from.search || ''}` : '/dashboard';
 
   useEffect(() => {
     if (isAuthenticated) {
-      navigate('/dashboard');
+      navigate(target, { replace: true });
     }
-  }, [isAuthenticated, navigate]);
+  }, [isAuthenticated, navigate, target]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -47,7 +51,7 @@ export default function LoginPage() {
       if (response.ok) {
         const user = await response.json();
         login(user);
-        navigate('/dashboard');
+        navigate(target, { replace: true });
       } else {
         const data = await response.json();
         setError(data.error || 'Email ou mot de passe incorrect');

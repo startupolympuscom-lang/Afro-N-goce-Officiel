@@ -3,6 +3,7 @@ import { postgresStorage } from '../lib/postgresStorage';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import { immer } from 'zustand/middleware/immer';
 import { nanoid } from 'nanoid';
+import type { FleetDocRef } from '../lib/fleetDocuments';
 
 export interface ChargeVariable {
   id: string;
@@ -10,12 +11,14 @@ export interface ChargeVariable {
   date: string;
   description: string;
   montant: number;
+  documents?: FleetDocRef[];
 }
 
 interface ChargeVariableStore {
   charges: ChargeVariable[];
   addCharge: (data: Omit<ChargeVariable, 'id'>) => void;
   deleteCharge: (id: string) => void;
+  updateCharge: (id: string, patch: Partial<Omit<ChargeVariable, 'id'>>) => void;
 }
 
 export const useChargeVariableStore = create<ChargeVariableStore>()(
@@ -28,6 +31,11 @@ export const useChargeVariableStore = create<ChargeVariableStore>()(
             ...data,
             id: nanoid(),
           });
+        }),
+      updateCharge: (id, patch) =>
+        set((state) => {
+          const c = state.charges.find((x) => x.id === id);
+          if (c) Object.assign(c, patch);
         }),
       deleteCharge: (id) =>
         set((state) => {
