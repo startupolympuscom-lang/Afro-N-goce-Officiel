@@ -57,6 +57,15 @@ const VidangePage = React.lazy(() => import('./app/flotte/vidange/page'));
 const MagasinPage = React.lazy(() => import('./app/flotte/magasin/page'));
 const ChargesVariablesPage = React.lazy(() => import('./app/flotte/charges-variables/page'));
 const CorrespondancePage = React.lazy(() => import('./app/flotte/correspondance/page'));
+// Afro Facturing: its own pages, session and data
+const FacturingLoginPage = React.lazy(() => import('./app/facturation/login/page'));
+const FacturingLayout = React.lazy(() => import('./app/facturation/layout'));
+const FacturingDocumentsPage = React.lazy(() => import('./app/facturation/page'));
+const FacturingEditorPage = React.lazy(() => import('./app/facturation/editor'));
+const FacturingDocumentPage = React.lazy(() => import('./app/facturation/view'));
+const FacturingClientsPage = React.lazy(() => import('./app/facturation/clients'));
+const FacturingProductsPage = React.lazy(() => import('./app/facturation/produits'));
+const FacturingCompaniesPage = React.lazy(() => import('./app/facturation/societes'));
 const MissionsPage = React.lazy(() => import('./app/flotte/missions/page'));
 const MaintenancePage = React.lazy(() => import('./app/flotte/maintenance/page'));
 const PneusPage = React.lazy(() => import('./app/flotte/pneus/page'));
@@ -118,6 +127,18 @@ export default function App() {
             <Route path="identity" element={<CMSIdentityPage />} />
             <Route path="products" element={<CMSProductsPage />} />
             <Route path="news" element={<CMSNewsPage />} />
+          </Route>
+
+          {/* Afro Facturing */}
+          <Route path="/facturation/login" element={<FacturingLoginPage />} />
+          <Route path="/facturation" element={<FacturingLayout />}>
+            <Route index element={<FacturingDocumentsPage />} />
+            <Route path="nouveau" element={<FacturingEditorPage />} />
+            <Route path="documents/:id" element={<FacturingDocumentPage />} />
+            <Route path="documents/:id/modifier" element={<FacturingEditorPage />} />
+            <Route path="clients" element={<FacturingClientsPage />} />
+            <Route path="produits" element={<FacturingProductsPage />} />
+            <Route path="societes" element={<FacturingCompaniesPage />} />
           </Route>
 
           {/* Afro Dispatch Routes */}

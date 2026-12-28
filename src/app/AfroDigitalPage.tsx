@@ -1,6 +1,6 @@
 import React from 'react';
 import { motion } from 'motion/react';
-import { ArrowLeft, Truck, Package, Activity, MonitorSmartphone } from 'lucide-react';
+import { ArrowLeft, Truck, Package, Activity, MonitorSmartphone, Receipt } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { AfroNegoceLogo } from '../components/Logo';
 
@@ -18,6 +18,13 @@ const apps = [
     icon: Package,
     link: '/dispatch/login',
     color: 'bg-indigo-600',
+  },
+  {
+    title: 'Afro Facturing',
+    description: 'Devis, bons de commande, bons de livraison et factures pour Afro Négoce, Chakirine Gaz et Bensaid Mek Énergie, à partir de vos clients et produits.',
+    icon: Receipt,
+    link: '/facturation',
+    color: 'bg-orange-600',
   },
   {
     title: 'Master Tracker',
