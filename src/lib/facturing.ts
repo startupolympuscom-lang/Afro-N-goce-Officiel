@@ -126,6 +126,8 @@ export interface FactDocument {
   paymentTerms?: string;
   /** Bon de livraison: print prices too. */
   showPrices?: boolean;
+  /** Without TVA: lines show a unit price and a total, the document a single total (line TVA rates are kept but ignored). */
+  noTax?: boolean;
   payments: FactPayment[];
   /** Document this one was created from (devis → facture…). */
   sourceId?: string;
@@ -154,9 +156,12 @@ export interface DocTotals {
   balance: number;
 }
 
-export function docTotals(doc: Pick<FactDocument, 'lines'> & { payments?: FactPayment[] }): DocTotals {
+/** The lines as they are counted: without TVA when the document has none. */
+export const taxedLines = <L extends Pick<FactLine, 'tva'>>(lines: L[], noTax?: boolean): L[] => (noTax ? lines.map((l) => ({ ...l, tva: 0 })) : lines);
+
+export function docTotals(doc: Pick<FactDocument, 'lines'> & { payments?: FactPayment[]; noTax?: boolean }): DocTotals {
   const rates = new Map<number, { ht: number; tva: number }>();
-  doc.lines.forEach((l) => {
+  taxedLines(doc.lines, doc.noTax).forEach((l) => {
     const t = lineTotals(l);
     const r = rates.get(num(l.tva)) || { ht: 0, tva: 0 };
     rates.set(num(l.tva), { ht: r.ht + t.ht, tva: r.tva + t.tva });

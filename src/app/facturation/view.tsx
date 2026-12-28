@@ -45,6 +45,7 @@ export default function FacturingDocumentPage() {
     );
   }
   const withPrices = doc.type !== 'bon_livraison' || !!doc.showPrices;
+  const noTax = !!doc.noTax;
 
   const remove = () => {
     const warn = doc.type === 'facture' ? '\nLa numérotation des factures doit rester continue : préférez un avoir si la facture a déjà été envoyée.' : '';
@@ -142,14 +143,14 @@ export default function FacturingDocumentPage() {
             <div className="mt-4 overflow-x-auto border-t border-slate-100 pt-3">
               <table className="w-full text-sm">
                 <thead className="text-left text-xs text-slate-500">
-                  <tr><th className="py-1.5 font-medium">Désignation</th><th className="py-1.5 text-right font-medium">Qté</th>{withPrices && <><th className="py-1.5 text-right font-medium">Prix HT</th><th className="py-1.5 text-right font-medium">TVA</th></>}</tr>
+                  <tr><th className="py-1.5 font-medium">Désignation</th><th className="py-1.5 text-right font-medium">Qté</th>{withPrices && <><th className="py-1.5 text-right font-medium">{noTax ? 'Prix' : 'Prix HT'}</th>{!noTax && <th className="py-1.5 text-right font-medium">TVA</th>}</>}</tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {doc.lines.map((l) => (
                     <tr key={l.id}>
                       <td className="py-2 pr-2 text-slate-900">{l.designation}{l.description && <span className="block text-xs text-slate-500">{l.description}</span>}</td>
                       <td className="whitespace-nowrap py-2 text-right tabular-nums text-slate-700">{formatMoney(l.quantity).replace(/,00$/, '')}{l.unit && l.unit !== 'Unité' ? ` ${l.unit}` : ''}</td>
-                      {withPrices && <><td className="whitespace-nowrap py-2 text-right tabular-nums text-slate-700">{formatDH(l.unitPrice)}</td><td className="py-2 text-right text-slate-700">{l.tva} %</td></>}
+                      {withPrices && <><td className="whitespace-nowrap py-2 text-right tabular-nums text-slate-700">{formatDH(l.unitPrice)}</td>{!noTax && <td className="py-2 text-right text-slate-700">{l.tva} %</td>}</>}
                     </tr>
                   ))}
                 </tbody>
@@ -157,9 +158,15 @@ export default function FacturingDocumentPage() {
             </div>
             {withPrices && (
               <dl className="mt-3 space-y-1 border-t border-slate-100 pt-3 text-sm">
-                <div className="flex justify-between"><dt className="text-slate-500">Total HT</dt><dd className="tabular-nums">{formatDH(totals.ht)}</dd></div>
-                <div className="flex justify-between"><dt className="text-slate-500">TVA</dt><dd className="tabular-nums">{formatDH(totals.tva)}</dd></div>
-                <div className="flex justify-between font-semibold"><dt>Total TTC</dt><dd className="tabular-nums">{formatDH(totals.ttc)}</dd></div>
+                {noTax ? (
+                  <div className="flex justify-between font-semibold"><dt>Total <span className="font-normal text-slate-500">(sans TVA)</span></dt><dd className="tabular-nums">{formatDH(totals.ttc)}</dd></div>
+                ) : (
+                  <>
+                    <div className="flex justify-between"><dt className="text-slate-500">Total HT</dt><dd className="tabular-nums">{formatDH(totals.ht)}</dd></div>
+                    <div className="flex justify-between"><dt className="text-slate-500">TVA</dt><dd className="tabular-nums">{formatDH(totals.tva)}</dd></div>
+                    <div className="flex justify-between font-semibold"><dt>Total TTC</dt><dd className="tabular-nums">{formatDH(totals.ttc)}</dd></div>
+                  </>
+                )}
               </dl>
             )}
           </section>

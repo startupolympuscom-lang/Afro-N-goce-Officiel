@@ -151,7 +151,7 @@ export default function FacturingDocumentsPage() {
                   <th className="px-4 py-3">Date</th>
                   <th className="px-4 py-3">Client</th>
                   <th className="px-4 py-3">Société</th>
-                  <th className="px-4 py-3 text-right">Montant TTC</th>
+                  <th className="px-4 py-3 text-right">Montant</th>
                   <th className="px-4 py-3">Statut</th>
                   <th className="w-12 px-2 py-3"><span className="sr-only">PDF</span></th>
                 </tr>

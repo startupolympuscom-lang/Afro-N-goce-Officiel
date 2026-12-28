@@ -1,7 +1,7 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import {
-  DOC_LABEL, amountInWords, docTotals, formatDH, formatDay, formatMoney, lineTotals,
+  DOC_LABEL, amountInWords, docTotals, formatDH, formatDay, formatMoney, lineTotals, taxedLines,
   type FactCompany, type FactDocument,
 } from './facturing';
 
@@ -47,6 +47,7 @@ export function buildFacturingPdf(doc: FactDocument, company: FactCompany): jsPD
   const accent = hexToRgb(company.color);
   const totals = docTotals(doc);
   const withPrices = doc.type !== 'bon_livraison' || !!doc.showPrices;
+  const noTax = !!doc.noTax;
   const title = DOC_LABEL[doc.type].toUpperCase();
 
   /** Label on the left, value right-aligned (wrapped), returns the next y. */
@@ -157,16 +158,17 @@ export function buildFacturingPdf(doc: FactDocument, company: FactCompany): jsPD
   }
 
   // ── Lines
-  const head = withPrices
-    ? [['DÉSIGNATION', 'PRIX HT', 'TVA', 'PRIX TTC', 'QUANTITÉ', 'TOTAL TTC']]
-    : [['DÉSIGNATION', 'UNITÉ', 'QUANTITÉ']];
+  const head = !withPrices ? [['DÉSIGNATION', 'UNITÉ', 'QUANTITÉ']]
+    : noTax ? [['DÉSIGNATION', 'PRIX UNITAIRE', 'QUANTITÉ', 'TOTAL']]
+    : [['DÉSIGNATION', 'PRIX HT', 'TVA', 'PRIX TTC', 'QUANTITÉ', 'TOTAL TTC']];
   const body: any[] = [];
-  doc.lines.forEach((l) => {
+  taxedLines(doc.lines, noTax).forEach((l) => {
     const t = lineTotals(l);
     const qty = formatMoney(l.quantity).replace(/,00$/, '');
-    body.push(withPrices
-      ? [clean(l.designation), formatDH(l.unitPrice), `${formatDH(t.unitTva)}\n(${l.tva} %)`, formatDH(t.unitTtc), `${qty}${l.unit && l.unit !== 'Unité' ? ` ${l.unit}` : ''}`, formatDH(t.ttc)]
-      : [clean(l.designation), l.unit || 'Unité', qty]);
+    const qtyUnit = `${qty}${l.unit && l.unit !== 'Unité' ? ` ${l.unit}` : ''}`;
+    body.push(!withPrices ? [clean(l.designation), l.unit || 'Unité', qty]
+      : noTax ? [clean(l.designation), formatDH(l.unitPrice), qtyUnit, formatDH(t.ht)]
+      : [clean(l.designation), formatDH(l.unitPrice), `${formatDH(t.unitTva)}\n(${l.tva} %)`, formatDH(t.unitTtc), qtyUnit, formatDH(t.ttc)]);
     if (l.description?.trim()) {
       body.push([{ content: clean(l.description.trim()), colSpan: head[0].length, styles: { textColor: MUTED, fontSize: 7.8, cellPadding: { top: 0, bottom: 1.8, left: 6, right: 2 } } }]);
     }
@@ -179,9 +181,11 @@ export function buildFacturingPdf(doc: FactDocument, company: FactCompany): jsPD
     margin: { left: M, right: M, top: 22, bottom: 297 - LIMIT },
     styles: { font: 'helvetica', fontSize: 8.6, textColor: INK, cellPadding: { top: 1.6, bottom: 1.6, left: 2, right: 2 }, valign: 'top', overflow: 'linebreak' },
     headStyles: { fontStyle: 'bold', fontSize: 8.6, textColor: INK },
-    columnStyles: withPrices
-      ? { 0: { cellWidth: 'auto' }, 1: { halign: 'right', cellWidth: 24 }, 2: { halign: 'right', cellWidth: 22 }, 3: { halign: 'right', cellWidth: 24 }, 4: { halign: 'right', cellWidth: 20 }, 5: { halign: 'right', cellWidth: 27 } }
-      : { 0: { cellWidth: 'auto' }, 1: { cellWidth: 35 }, 2: { halign: 'right', cellWidth: 30 } },
+    columnStyles: !withPrices
+      ? { 0: { cellWidth: 'auto' }, 1: { cellWidth: 35 }, 2: { halign: 'right', cellWidth: 30 } }
+      : noTax
+        ? { 0: { cellWidth: 'auto' }, 1: { halign: 'right', cellWidth: 32 }, 2: { halign: 'right', cellWidth: 28 }, 3: { halign: 'right', cellWidth: 32 } }
+        : { 0: { cellWidth: 'auto' }, 1: { halign: 'right', cellWidth: 24 }, 2: { halign: 'right', cellWidth: 22 }, 3: { halign: 'right', cellWidth: 24 }, 4: { halign: 'right', cellWidth: 20 }, 5: { halign: 'right', cellWidth: 27 } },
     didParseCell: (data) => {
       if (data.section === 'head' && data.column.index > 0 && (withPrices || data.column.index === 2)) data.cell.styles.halign = 'right';
     },
@@ -190,7 +194,21 @@ export function buildFacturingPdf(doc: FactDocument, company: FactCompany): jsPD
   y = ((pdf as any).lastAutoTable?.finalY ?? y) + 3;
 
   // ── Totals
-  if (withPrices) {
+  if (withPrices && noTax) {
+    // Just the sum.
+    y = ensure(y, 14);
+    panel(M, y, RIGHT - M, 11);
+    font('bold', 11);
+    text('TOTAL', M + 6, y + 7.4);
+    text(formatDH(totals.ttc), RIGHT - 6, y + 7.4, { align: 'right' });
+    y += 15.5;
+    const words = `${STATEMENT[doc.type]} : ${amountInWords(totals.ttc)}.`;
+    font('italic', 8.8);
+    const wl = pdf.splitTextToSize(clean(words), RIGHT - M - 4) as string[];
+    y = ensure(y, wl.length * 4.2 + 3);
+    wl.forEach((l, i) => text(l, M + 2, y + i * 4.2));
+    y += wl.length * 4.2 + 3;
+  } else if (withPrices) {
     y = ensure(y, 12);
     panel(M, y, RIGHT - M, 9);
     font('bold', 8.8);

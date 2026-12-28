@@ -5,7 +5,7 @@ import { toast } from 'sonner';
 import { useFacturingStore } from '../../stores/useFacturingStore';
 import {
   DOC_LABEL, FACT_DOC_TYPES, TVA_RATES, addDays, amountInWords, docTotals, formatDH, lineTotals, missingCompanyFields, newId,
-  nextDocNumber, snapshotClient, todayKey,
+  nextDocNumber, snapshotClient, taxedLines, todayKey,
   type FactCompany, type FactDocType, type FactDocument, type FactLine,
 } from '../../lib/facturing';
 import { downloadFacturingPdf } from '../../lib/facturingPdf';
@@ -62,6 +62,7 @@ export default function FacturingEditorPage() {
   const [paymentTerms, setPaymentTerms] = useState(() => existing?.paymentTerms ?? company?.paymentTerms ?? '');
   const [termsTouched, setTermsTouched] = useState(!!existing);
   const [showPrices, setShowPrices] = useState(() => !!base?.showPrices);
+  const [noTax, setNoTax] = useState(() => !!base?.noTax);
   const [lines, setLines] = useState<LineDraft[]>(() => (base?.lines || []).map((l) => toDraft(l, !existing)));
   const [clientModal, setClientModal] = useState<'new' | 'edit' | null>(null);
   const [productModal, setProductModal] = useState(false);
@@ -76,7 +77,9 @@ export default function FacturingEditorPage() {
   const sortedClients = useMemo(() => [...clients].sort((a, b) => a.name.localeCompare(b.name, 'fr')), [clients]);
   const sortedProducts = useMemo(() => [...products].sort((a, b) => a.designation.localeCompare(b.designation, 'fr')), [products]);
   const parsedLines = lines.map(fromDraft);
-  const totals = docTotals({ lines: parsedLines });
+  const totals = docTotals({ lines: parsedLines, noTax });
+  // Tailwind needs both class lists written out in full.
+  const lineGrid = noTax ? 'sm:grid-cols-[minmax(0,1fr)_84px_120px_120px_36px]' : 'sm:grid-cols-[minmax(0,1fr)_84px_112px_84px_112px_36px]';
   const withPrices = type !== 'bon_livraison' || showPrices;
   const missing = company ? missingCompanyFields(company) : [];
 
@@ -122,6 +125,7 @@ export default function FacturingEditorPage() {
       notes: notes.trim() || undefined,
       paymentTerms: paymentTerms.trim() || undefined,
       showPrices: type === 'bon_livraison' ? showPrices : undefined,
+      noTax: noTax || undefined,
       payments: existing?.payments || [],
       sourceId: existing?.sourceId || source?.id,
       createdAt: existing?.createdAt || now,
@@ -204,15 +208,17 @@ export default function FacturingEditorPage() {
           <section className={`${cardCls} p-5`} aria-label="Lignes">
             <h2 className="mb-3 text-sm font-semibold text-slate-900">Produits et prestations</h2>
             {lines.length > 0 && (
-              <div className="mb-2 hidden grid-cols-[minmax(0,1fr)_84px_112px_84px_112px_36px] gap-2 px-1 text-xs font-medium text-slate-500 sm:grid">
-                <span>Désignation</span><span className="text-right">Quantité</span><span className="text-right">Prix HT</span><span>TVA</span><span className="text-right">Total TTC</span><span />
+              <div className={`mb-2 hidden gap-2 px-1 text-xs font-medium text-slate-500 sm:grid ${lineGrid}`}>
+                {noTax
+                  ? <><span>Désignation</span><span className="text-right">Quantité</span><span className="text-right">Prix unitaire</span><span className="text-right">Total</span><span /></>
+                  : <><span>Désignation</span><span className="text-right">Quantité</span><span className="text-right">Prix HT</span><span>TVA</span><span className="text-right">Total TTC</span><span /></>}
               </div>
             )}
             <ul className="space-y-3 sm:space-y-2">
               {lines.map((l, i) => {
-                const t = lineTotals(fromDraft(l));
+                const t = lineTotals(taxedLines([fromDraft(l)], noTax)[0]);
                 return (
-                  <li key={l.id} className="grid grid-cols-2 gap-2 rounded-xl border border-slate-200 p-3 sm:grid-cols-[minmax(0,1fr)_84px_112px_84px_112px_36px] sm:items-start sm:rounded-none sm:border-0 sm:border-t sm:border-slate-100 sm:px-1 sm:py-2 sm:first:border-t-0">
+                  <li key={l.id} className={`grid grid-cols-2 gap-2 rounded-xl border border-slate-200 p-3 ${lineGrid} sm:items-start sm:rounded-none sm:border-0 sm:border-t sm:border-slate-100 sm:px-1 sm:py-2 sm:first:border-t-0`}>
                     <div className="col-span-2 space-y-1.5 sm:col-span-1">
                       <input value={l.designation} onChange={(e) => updateLine(l.id, { designation: e.target.value })} aria-label={`Désignation ligne ${i + 1}`} placeholder="Désignation" className={inputCls} />
                       <input value={l.description || ''} onChange={(e) => updateLine(l.id, { description: e.target.value })} aria-label={`Description ligne ${i + 1}`} placeholder="Description (facultatif)" className={`${inputCls} h-8 text-xs`} />
@@ -220,14 +226,16 @@ export default function FacturingEditorPage() {
                     <label className="text-xs text-slate-500 sm:text-[0px]">Quantité{l.unit && l.unit !== 'Unité' ? ` (${l.unit})` : ''}
                       <input inputMode="decimal" value={l.quantity} onChange={(e) => updateLine(l.id, { quantity: e.target.value })} aria-label={`Quantité ligne ${i + 1}`} className={`${inputCls} mt-1 text-right sm:mt-0`} />
                     </label>
-                    <label className="text-xs text-slate-500 sm:text-[0px]">Prix unitaire HT
-                      <input inputMode="decimal" value={l.unitPrice} onChange={(e) => updateLine(l.id, { unitPrice: e.target.value })} aria-label={`Prix HT ligne ${i + 1}`} placeholder="0,00" className={`${inputCls} mt-1 text-right sm:mt-0`} />
+                    <label className="text-xs text-slate-500 sm:text-[0px]">{noTax ? 'Prix unitaire' : 'Prix unitaire HT'}
+                      <input inputMode="decimal" value={l.unitPrice} onChange={(e) => updateLine(l.id, { unitPrice: e.target.value })} aria-label={`${noTax ? 'Prix' : 'Prix HT'} ligne ${i + 1}`} placeholder="0,00" className={`${inputCls} mt-1 text-right sm:mt-0`} />
                     </label>
-                    <label className="text-xs text-slate-500 sm:text-[0px]">TVA
-                      <select value={l.tva} onChange={(e) => updateLine(l.id, { tva: Number(e.target.value) })} aria-label={`TVA ligne ${i + 1}`} className={`${inputCls} mt-1 sm:mt-0`}>
-                        {TVA_RATES.map((r) => <option key={r} value={r}>{r} %</option>)}
-                      </select>
-                    </label>
+                    {!noTax && (
+                      <label className="text-xs text-slate-500 sm:text-[0px]">TVA
+                        <select value={l.tva} onChange={(e) => updateLine(l.id, { tva: Number(e.target.value) })} aria-label={`TVA ligne ${i + 1}`} className={`${inputCls} mt-1 sm:mt-0`}>
+                          {TVA_RATES.map((r) => <option key={r} value={r}>{r} %</option>)}
+                        </select>
+                      </label>
+                    )}
                     <div className="flex items-end justify-end text-sm font-medium tabular-nums text-slate-900 sm:h-10 sm:items-center">{formatDH(t.ttc)}</div>
                     <div className="col-span-2 flex justify-end sm:col-span-1 sm:h-10 sm:items-center">
                       <button type="button" onClick={() => setLines((ls) => ls.filter((x) => x.id !== l.id))} aria-label={`Supprimer la ligne ${i + 1}`} title="Supprimer la ligne"
@@ -245,6 +253,12 @@ export default function FacturingEditorPage() {
               </select>
               <button type="button" onClick={addFreeLine} className={btnSecondary}><Plus className="h-4 w-4" /> Ligne libre</button>
             </div>
+            {withPrices && (
+              <label className="mt-4 flex items-start gap-2 text-sm text-slate-700">
+                <input type="checkbox" checked={noTax} onChange={(e) => setNoTax(e.target.checked)} className="mt-0.5 h-4 w-4 rounded border-slate-300" />
+                <span><span className="font-medium text-slate-900">Sans TVA</span> — les lignes affichent le prix et le total, le document uniquement la somme. Les taux de TVA des produits sont conservés si vous décochez.</span>
+              </label>
+            )}
             {type === 'bon_livraison' && (
               <label className="mt-4 flex items-center gap-2 text-sm text-slate-700">
                 <input type="checkbox" checked={showPrices} onChange={(e) => setShowPrices(e.target.checked)} className="h-4 w-4 rounded border-slate-300" />
@@ -275,14 +289,21 @@ export default function FacturingEditorPage() {
           </section>
           {withPrices && (
             <section className={`${cardCls} p-5`} aria-label="Totaux">
-              <dl className="space-y-1.5 text-sm">
-                <div className="flex justify-between"><dt className="text-slate-500">Total HT</dt><dd className="tabular-nums text-slate-900">{formatDH(totals.ht)}</dd></div>
-                {totals.byRate.map((r) => (
-                  <div key={r.rate} className="flex justify-between"><dt className="text-slate-500">TVA {r.rate} %</dt><dd className="tabular-nums text-slate-900">{formatDH(r.tva)}</dd></div>
-                ))}
-                <div className="flex justify-between border-t border-slate-200 pt-2 text-base font-semibold"><dt>Total TTC</dt><dd className="tabular-nums" data-testid="total-ttc">{formatDH(totals.ttc)}</dd></div>
-              </dl>
-              {totals.ttc > 0 && <p className="mt-3 text-xs italic text-slate-500">{amountInWords(totals.ttc)} TTC</p>}
+              {noTax ? (
+                <>
+                  <dl className="text-sm"><div className="flex justify-between text-base font-semibold"><dt>Total</dt><dd className="tabular-nums" data-testid="total-ttc">{formatDH(totals.ttc)}</dd></div></dl>
+                  <p className="mt-1 text-xs text-slate-500">Sans TVA</p>
+                </>
+              ) : (
+                <dl className="space-y-1.5 text-sm">
+                  <div className="flex justify-between"><dt className="text-slate-500">Total HT</dt><dd className="tabular-nums text-slate-900">{formatDH(totals.ht)}</dd></div>
+                  {totals.byRate.map((r) => (
+                    <div key={r.rate} className="flex justify-between"><dt className="text-slate-500">TVA {r.rate} %</dt><dd className="tabular-nums text-slate-900">{formatDH(r.tva)}</dd></div>
+                  ))}
+                  <div className="flex justify-between border-t border-slate-200 pt-2 text-base font-semibold"><dt>Total TTC</dt><dd className="tabular-nums" data-testid="total-ttc">{formatDH(totals.ttc)}</dd></div>
+                </dl>
+              )}
+              {totals.ttc > 0 && <p className="mt-3 text-xs italic text-slate-500">{amountInWords(totals.ttc)}{noTax ? '' : ' TTC'}</p>}
             </section>
           )}
           <div className="hidden flex-col gap-2 lg:flex">
