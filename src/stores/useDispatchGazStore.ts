@@ -103,6 +103,60 @@ export interface Convoyeur {
   status: 'actif' | 'inactif';
 }
 
+/** Staff who are neither drivers nor convoyeurs (comptoir, magasin, caisse, bureau…), for the personnel directory. */
+export type StaffFunction = 'vendeur_comptoir' | 'magasinier' | 'caissier' | 'administratif' | 'mecanicien' | 'securite' | 'manutentionnaire' | 'autre';
+export interface DispatchStaffMember {
+  id: string;
+  nom: string;
+  prenom: string;
+  fonction: StaffFunction;
+  /** Free label when fonction is 'autre'. */
+  fonctionLabel?: string;
+  phone?: string;
+  email?: string;
+  cin?: string;
+  cnss?: string;
+  address?: string;
+  company?: CompanyId;
+  status: 'actif' | 'inactif';
+  createdAt: string;
+}
+
+export type PersonKind = 'driver' | 'convoyeur' | 'staff';
+export type PersonnelRecordType = 'retard' | 'absence' | 'comportement' | 'avertissement' | 'incident' | 'felicitation' | 'note';
+/** Something declared on a person's file: late arrival, absence, behaviour, warning, incident, praise or note. */
+export interface PersonnelRecord {
+  id: string;
+  personKind: PersonKind;
+  personId: string;
+  type: PersonnelRecordType;
+  /** YYYY-MM-DD */
+  date: string;
+  /** Retard: arrival time (HH:MM). */
+  time?: string;
+  /** Retard: minutes late. */
+  minutesLate?: number;
+  /** Absence: justified or not; number of days. */
+  justified?: boolean;
+  days?: number;
+  /** Comportement, avertissement, incident. */
+  severity?: 'mineure' | 'moyenne' | 'grave';
+  /** Avertissement: verbal, écrit, mise à pied. */
+  level?: 'verbal' | 'ecrit' | 'mise_a_pied';
+  description: string;
+  recordedBy?: string;
+  createdAt: string;
+}
+
+/** Directory details kept for drivers and convoyeurs beyond their own records (key: "driver:<id>" or "convoyeur:<id>"). */
+export interface PersonnelExtra {
+  key: string;
+  dateEmbauche?: string;
+  urgenceNom?: string;
+  urgenceTel?: string;
+  notes?: string;
+}
+
 export interface GazPointage {
   id: string;
   driverId: string;
@@ -410,6 +464,11 @@ interface DispatchGazState {
   paySlips: GazPaySlip[];
   convoyeurs: Convoyeur[];
   pointages: GazPointage[];
+  /** Personnel directory: other staff, declarations and extra details; arrival time used to spot late pointages. */
+  staff: DispatchStaffMember[];
+  personnelRecords: PersonnelRecord[];
+  personnelExtras: PersonnelExtra[];
+  hrStartTime: string;
   globalStock: GlobalStockItem[];
   globalStockHistory: GlobalStockHistoryItem[];
   comptoirStock: GlobalStockItem[];
@@ -451,6 +510,14 @@ interface DispatchGazState {
   deleteConvoyeur: (id: string) => void;
 
   addPointage: (pointage: GazPointage) => void;
+
+  addStaff: (member: DispatchStaffMember) => void;
+  updateStaff: (id: string, patch: Partial<DispatchStaffMember>) => void;
+  deleteStaff: (id: string) => void;
+  addPersonnelRecord: (record: PersonnelRecord) => void;
+  deletePersonnelRecord: (id: string) => void;
+  setPersonnelExtra: (key: string, patch: Partial<PersonnelExtra>) => void;
+  setHrStartTime: (time: string) => void;
   hasPointageToday: (driverId: string) => boolean;
 
   setGpsStatus: (status: 'idle' | 'tracking' | 'error', error?: string | null) => void;
@@ -597,6 +664,10 @@ export const useDispatchGazStore = create<DispatchGazState>()(
       convoyeurs: [
         { id: 'cv1', nom: 'Hassan', prenom: 'Amine', phone: '0611223344', status: 'actif' as const }
       ] as Convoyeur[],
+      staff: [] as DispatchStaffMember[],
+      personnelRecords: [] as PersonnelRecord[],
+      personnelExtras: [] as PersonnelExtra[],
+      hrStartTime: '08:00',
       pointages: [],
       globalStock: [
         { brandId: 'b1', category: '3Kg', full: 100, empty: 50, company: 'afro_negoce' },
@@ -664,6 +735,18 @@ export const useDispatchGazStore = create<DispatchGazState>()(
         convoyeurs: state.convoyeurs.map(c => c.id === id ? { ...c, ...convoyeur } : c)
       })),
       deleteConvoyeur: (id) => set((state) => ({ convoyeurs: state.convoyeurs.filter(c => c.id !== id) })),
+
+      addStaff: (member) => set((state) => ({ staff: [...(state.staff || []), member] })),
+      updateStaff: (id, patch) => set((state) => ({ staff: (state.staff || []).map((m) => (m.id === id ? { ...m, ...patch, id } : m)) })),
+      deleteStaff: (id) => set((state) => ({ staff: (state.staff || []).filter((m) => m.id !== id) })),
+      addPersonnelRecord: (record) => set((state) => ({ personnelRecords: [...(state.personnelRecords || []), record] })),
+      deletePersonnelRecord: (id) => set((state) => ({ personnelRecords: (state.personnelRecords || []).filter((r) => r.id !== id) })),
+      setPersonnelExtra: (key, patch) => set((state) => {
+        const list = state.personnelExtras || [];
+        const existing = list.find((x) => x.key === key);
+        return { personnelExtras: existing ? list.map((x) => (x.key === key ? { ...x, ...patch, key } : x)) : [...list, { ...patch, key }] };
+      }),
+      setHrStartTime: (time) => set({ hrStartTime: /^\d{2}:\d{2}$/.test(time) ? time : '08:00' }),
 
       addPointage: (pointage) => set((state) => ({ pointages: [...state.pointages, pointage] })),
       hasPointageToday: (driverId) => {

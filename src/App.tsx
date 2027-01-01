@@ -38,6 +38,8 @@ const DispatchHRPointagePage = React.lazy(() => import('./app/dispatch/gaz/hr/po
 const DispatchHRManualPointagePage = React.lazy(() => import('./app/dispatch/gaz/hr/manual-pointage/page'));
 const DispatchFacturationPage = React.lazy(() => import('./app/dispatch/gaz/facturation/page'));
 const DispatchHRConvoyeursPage = React.lazy(() => import('./app/dispatch/gaz/hr/convoyeurs/page'));
+const DispatchPersonnelPage = React.lazy(() => import('./app/dispatch/gaz/hr/personnel/page'));
+const DispatchPersonnelProfilePage = React.lazy(() => import('./app/dispatch/gaz/hr/personnel/profile'));
 const DispatchStockPage = React.lazy(() => import('./app/dispatch/gaz/stock/page'));
 const DispatchManualSalePage = React.lazy(() => import('./app/dispatch/gaz/stock/manual-sale/page'));
 const DispatchComptoirSalePage = React.lazy(() => import('./app/dispatch/gaz/comptoir/sale/page'));
@@ -160,6 +162,8 @@ export default function App() {
             <Route path="hr/pointage" element={<DispatchHRPointagePage />} />
             <Route path="hr/manual-pointage" element={<DispatchHRManualPointagePage />} />
             <Route path="hr/convoyeurs" element={<DispatchHRConvoyeursPage />} />
+            <Route path="hr/personnel" element={<DispatchPersonnelPage />} />
+            <Route path="hr/personnel/:key" element={<DispatchPersonnelProfilePage />} />
             <Route path="stock" element={<DispatchStockPage />} />
             <Route path="stock/manual-sale" element={<DispatchManualSalePage />} />
             <Route path="comptoir/sale" element={<DispatchComptoirSalePage />} />

@@ -10,6 +10,8 @@ import autoTable from 'jspdf-autotable';
 
 export default function DispatchHRPage() {
   const { drivers, sales, commissions, brands, paySlips, addPaySlip, deletePaySlip, expenses } = useDispatchGazStore();
+  const personnelCount = useDispatchGazStore((st) => st.drivers.length + st.convoyeurs.length + (st.staff || []).length);
+  const personnelMonthIncidents = useDispatchGazStore((st) => (st.personnelRecords || []).filter((r) => r.date.startsWith(new Date().toISOString().slice(0, 7))).length);
   const [activeTab, setActiveTab] = useState<'generator' | 'history' | 'cnss'>('generator');
   const [selectedDriverId, setSelectedDriverId] = useState<string>('');
   const [month, setMonth] = useState<string>(new Date().toISOString().slice(0, 7)); // YYYY-MM
@@ -715,6 +717,22 @@ export default function DispatchHRPage() {
 
   return (
     <div className="space-y-6">
+      <Link
+        to="/dispatch/gaz/hr/personnel"
+        className="flex items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm transition-all hover:shadow-md group"
+      >
+        <div className="flex items-center gap-4">
+          <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 transition-colors group-hover:bg-emerald-600 group-hover:text-white">
+            <Users className="h-6 w-6" />
+          </div>
+          <div>
+            <h3 className="font-bold uppercase tracking-tight text-slate-900">Répertoire du personnel</h3>
+            <p className="text-xs text-slate-500">Chauffeurs, convoyeurs et personnel : fiches, retards, comportement, historique · {personnelCount} personne(s){personnelMonthIncidents ? ` · ${personnelMonthIncidents} déclaration(s) ce mois` : ''}</p>
+          </div>
+        </div>
+        <ChevronRight className="h-5 w-5 shrink-0 text-slate-300 transition-colors group-hover:text-emerald-500" />
+      </Link>
+
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         <Link 
           to="/dispatch/gaz/hr/pointage"
