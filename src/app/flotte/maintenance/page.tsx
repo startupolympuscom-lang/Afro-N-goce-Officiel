@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { useMaintenanceStore, MaintenanceType, MaintenanceStatus, MaintenancePiece, getNumeroCommande, getDateCommande, getNumerosBL } from '../../../stores/useMaintenanceStore';
+import { useMaintenanceStore, Maintenance, MaintenanceType, MaintenanceStatus, MaintenancePiece, getNumeroCommande, getDateCommande, getNumerosBL } from '../../../stores/useMaintenanceStore';
 import { useVehiculeStore } from '../../../stores/useVehiculeStore';
 import { useAuthStore } from '../../../stores/useAuthStore';
 import { usePrestataireStore } from '../../../stores/usePrestataireStore';
@@ -30,6 +30,7 @@ import { DatePicker } from '../../../components/ui/DatePicker';
 import { jsPDF } from 'jspdf';
 import { toast } from 'sonner';
 import { MaintenanceReferencesModal, MaintenanceReferences } from './MaintenanceReferencesModal';
+import { FT, VehicleCell } from '../../../components/fleet/FleetTable';
 
 const EMPTY_FILTERS = {
   vehiculeId: '',
@@ -499,6 +500,85 @@ export default function MaintenancePage() {
     }
   };
 
+  /** Everything a maintenance row shows, computed once for the table and the phone cards. */
+  const rowInfo = (m: Maintenance) => {
+    const vehicule = vehicules.find(v => v.id === m.vehiculeId);
+    const fPiece = prestataires.find(p => p.id === m.fournisseurPieceId);
+    const fMaint = prestataires.find(p => p.id === m.fournisseurMaintenanceId);
+    const numerosBL = getNumerosBL(m);
+    const displayTotal = m.coutTotalGlobal || (m.coutEstime + (m.pieces?.reduce((a, b) => a + (b.quantite * b.prixUnitaire), 0) || 0));
+    const suppliers = [fMaint && `Main-d'œuvre : ${fMaint.nom}`, fPiece && `Pièces : ${fPiece.nom}`].filter(Boolean) as string[];
+    const refLine = [
+      m.numeroDevis && `Devis ${m.numeroDevis}`,
+      `BC ${getNumeroCommande(m)}`,
+      numerosBL.length ? `BL ${numerosBL.join(', ')}` : '',
+      m.numeroFacture ? `Facture ${m.numeroFacture}${m.dateFacture ? ` (${formatDate(m.dateFacture)})` : ''}` : '',
+    ].filter(Boolean).join(' · ');
+    return { vehicule, displayTotal, suppliers, supplierLine: [fMaint?.nom, fPiece && fPiece.id !== fMaint?.id ? fPiece.nom : ''].filter(Boolean).join(', '), refLine };
+  };
+
+  const TypeBadge = ({ type }: { type: MaintenanceType }) => (
+    <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold ${
+      type === 'curative' ? 'border border-red-500/20 bg-red-500/10 text-red-600' : 'border border-border bg-surface-2 text-text-secondary'
+    }`}>{getTypeLabel(type)}</span>
+  );
+
+  const PartsAndDocs = ({ m }: { m: Maintenance }) => (
+    <>
+      {m.pieces && m.pieces.length > 0 && (
+        <div className="mt-1 flex flex-wrap gap-1 text-[11px] text-text-muted">
+          {m.pieces.slice(0, 4).map((p, pi) => <span key={pi} className="rounded border border-border bg-surface px-1.5 py-0.5">{p.nom} (x{p.quantite})</span>)}
+          {m.pieces.length > 4 && <span className="px-1 py-0.5">+{m.pieces.length - 4}</span>}
+        </div>
+      )}
+      {m.documents && m.documents.length > 0 && (
+        <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-primary">
+          {m.documents.map((doc, di) => <span key={di} className="flex items-center gap-1"><FileText className="h-3 w-3" />{doc.nom}: {doc.reference}</span>)}
+        </div>
+      )}
+    </>
+  );
+
+  const RowActions = ({ m }: { m: Maintenance }) => (
+    <div className="flex items-center justify-end gap-1.5">
+      {canManage && m.status !== 'terminee' && m.status !== 'annulee' && (
+        <button
+          onClick={() => handleReturnToPark(m.id, m.vehiculeId)}
+          className="flex items-center gap-1 whitespace-nowrap rounded bg-emerald-500/10 px-2 py-1.5 text-xs font-bold text-emerald-600 transition-all hover:bg-emerald-600 hover:text-white"
+          title="Retourner au parc (Prêt à travailler)"
+        >
+          <CheckCircle className="h-3.5 w-3.5" />
+          <span className="hidden 2xl:inline">Retour au parc</span>
+          <span className="sr-only 2xl:hidden">Retour au parc</span>
+        </button>
+      )}
+      {canManage && (
+        <button onClick={() => setReferencesTargetId(m.id)} className="rounded bg-surface-2 p-1.5 text-text-secondary transition-colors hover:bg-primary hover:text-white" title="Saisir devis / BC / BL / facture" aria-label="Saisir devis, BC, BL, facture">
+          <Receipt className="h-3.5 w-3.5" />
+        </button>
+      )}
+      <button onClick={() => triggerDownloadForExisting(m)} className="rounded bg-primary/10 p-1.5 text-primary transition-colors hover:bg-primary hover:text-white" title="Télécharger Bon de Commande (PDF)" aria-label="Télécharger le bon de commande">
+        <FileText className="h-3.5 w-3.5" />
+      </button>
+      {canManage && (
+        <button onClick={(e) => handleDelete(e, m.id)} className="rounded p-1.5 text-text-muted transition-colors hover:bg-danger/10 hover:text-danger" title="Supprimer" aria-label="Supprimer">
+          <Trash2 className="h-3.5 w-3.5" />
+        </button>
+      )}
+    </div>
+  );
+
+  const EmptyMaintenances = () => (
+    <>
+      <Wrench className="mx-auto mb-4 h-12 w-12 text-border-strong" />
+      {maintenances.length > 0 ? (
+        <><p className="text-lg font-bold text-text-primary">Aucune maintenance ne correspond à votre recherche</p><p className="text-sm">Modifiez la recherche ou réinitialisez les filtres.</p></>
+      ) : (
+        <><p className="text-lg font-bold text-text-primary">Aucune maintenance planifiée</p><p className="text-sm">Cliquez sur nouvelle maintenance pour enregistrer un entretien.</p></>
+      )}
+    </>
+  );
+
   const triggerDownloadForExisting = (m: any) => {
     if (m.type === 'curative' && m.pieces && m.pieces.length > 0 && m.fournisseurPieceId === m.fournisseurMaintenanceId) {
       handleDownloadBC(m, 'combine');
@@ -644,205 +724,83 @@ export default function MaintenancePage() {
         )}
       </AnimatePresence>
 
-      {/* Table */}
-      <div className="bg-surface border border-border rounded-xl shadow-sm overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="bg-surface-2 border-b border-border text-sm text-text-secondary">
-                <th className="p-4 font-medium">Véhicule</th>
-                <th className="p-4 font-medium">Type</th>
-                <th className="p-4 font-medium">Prestation / Pièces</th>
-                <th className="p-4 font-medium">Fournisseurs</th>
-                <th className="p-4 font-medium">Date Prévue</th>
-                <th className="p-4 font-medium">BC / BL / Facture</th>
-                <th className="p-4 font-medium">Coût Total</th>
-                <th className="p-4 font-medium">Statut</th>
-                <th className="p-4 font-medium w-24 text-right">Actions</th>
+      {/* Table: 6 columns on computers, cards on phones */}
+      <div className={FT.wrap}>
+        <div className="hidden md:block">
+          <table className={FT.table}>
+            <thead className={FT.head}>
+              <tr>
+                <th className={FT.th}>Véhicule</th>
+                <th className={FT.th}>Intervention</th>
+                <th className={`${FT.th} hidden 2xl:table-cell`}>Fournisseur & références</th>
+                <th className={`${FT.th} hidden xl:table-cell`}>Date / statut</th>
+                <th className={`${FT.th} text-right`}>Coût</th>
+                <th className={`${FT.th} text-right`}><span className="sr-only">Actions</span></th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-border">
+            <tbody className={FT.body}>
               {filteredMaintenances.map((m) => {
-                const vehicule = vehicules.find(v => v.id === m.vehiculeId);
-                const fPiece = prestataires.find(p => p.id === m.fournisseurPieceId);
-                const fMaint = prestataires.find(p => p.id === m.fournisseurMaintenanceId);
-                
-                const numerosBL = getNumerosBL(m);
-
-                // Calculate display total cost
-                const displayTotal = m.coutTotalGlobal || (m.coutEstime + (m.pieces?.reduce((a, b) => a + (b.quantite * b.prixUnitaire), 0) || 0));
-
+                const r = rowInfo(m);
                 return (
-                  <tr key={m.id} className="hover:bg-surface-2/50 transition-colors group">
-                    <td className="p-4">
-                      <div className="flex items-center gap-3">
-                        <div className="w-10 h-10 rounded-lg bg-primary/10 flex items-center justify-center text-primary">
-                          <Truck className="w-5 h-5" />
-                        </div>
-                        <div>
-                          <div className="font-bold text-text-primary whitespace-nowrap">{vehicule?.immatriculation}</div>
-                          <div className="text-xs text-text-secondary">{vehicule?.marque} {vehicule?.modele}</div>
-                        </div>
+                  <tr key={m.id} className={FT.row}>
+                    <td className={FT.td}><VehicleCell immatriculation={r.vehicule?.immatriculation} sub={`${r.vehicule?.marque || ''} ${r.vehicule?.modele || ''}`} /></td>
+                    <td className={`${FT.td} min-w-[200px]`}>
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <TypeBadge type={m.type} />
+                        <span className="flex items-center gap-1 whitespace-nowrap text-xs font-semibold text-text-secondary xl:hidden">{getStatusIcon(m.status)}{getStatusLabel(m.status)} · {formatDate(m.datePrevue)}</span>
                       </div>
+                      <div className="mt-1 line-clamp-2 max-w-[22rem] font-semibold text-text-primary" title={m.description}>{m.description}</div>
+                      <PartsAndDocs m={m} />
+                      <div className="mt-1 max-w-[26rem] text-xs text-text-muted 2xl:hidden">{r.supplierLine}{r.supplierLine && r.refLine ? ' · ' : ''}{r.refLine}</div>
                     </td>
-                    <td className="p-4">
-                      <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold ${
-                        m.type === 'curative' ? 'bg-red-500/10 text-red-600 border border-red-500/20' : 'bg-surface-2 border border-border text-text-secondary'
-                      }`}>
-                        {getTypeLabel(m.type)}
-                      </span>
+                    <td className={`${FT.td} hidden 2xl:table-cell`}>
+                      <div className="text-xs text-text-primary">{r.suppliers.length ? r.suppliers.map((x) => <div key={x}>{x}</div>) : <span className="italic text-text-muted">Non spécifié</span>}</div>
+                      <div className="mt-1 text-xs text-text-muted">{r.refLine}</div>
                     </td>
-                    <td className="p-4">
-                      <div className="text-sm font-semibold text-text-primary max-w-xs truncate" title={m.description}>
-                        {m.description}
-                      </div>
-                      {m.pieces && m.pieces.length > 0 && (
-                        <div className="text-xs text-text-muted mt-1 flex flex-wrap gap-1">
-                          {m.pieces.map((p, pi) => (
-                            <span key={pi} className="bg-surface border border-border px-1.5 py-0.5 rounded text-[10px]">
-                              {p.nom} (x{p.quantite})
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                      {m.documents && m.documents.length > 0 && (
-                        <div className="text-xs text-text-muted mt-1 flex flex-col gap-0.5">
-                          {m.documents.map((doc, di) => (
-                            <span key={di} className="flex items-center gap-1 text-[10px] text-primary">
-                              <FileText className="w-3 h-3" />
-                              {doc.nom}: {doc.reference}
-                            </span>
-                          ))}
-                        </div>
-                      )}
+                    <td className={`${FT.td} hidden xl:table-cell`}>
+                      <div className="flex items-center gap-1.5 whitespace-nowrap text-text-primary"><Calendar className="h-3.5 w-3.5 text-text-muted" />{formatDate(m.datePrevue)}</div>
+                      <div className="mt-1 flex items-center gap-1.5 whitespace-nowrap text-xs font-semibold text-text-secondary">{getStatusIcon(m.status)}{getStatusLabel(m.status)}</div>
                     </td>
-                    <td className="p-4">
-                      <div className="text-xs space-y-0.5 text-text-primary">
-                        {fMaint && (
-                          <div>
-                            <span className="text-text-secondary font-medium">Main-d'oeuvre:</span> <span className="font-bold">{fMaint.nom}</span>
-                          </div>
-                        )}
-                        {fPiece && (
-                          <div>
-                            <span className="text-text-secondary font-medium">Pièces:</span> <span className="font-bold">{fPiece.nom}</span>
-                          </div>
-                        )}
-                        {!fMaint && !fPiece && <span className="text-text-muted italic">Non spécifié</span>}
-                      </div>
-                    </td>
-                    <td className="p-4">
-                      <div className="flex items-center gap-2 text-sm text-text-primary font-medium whitespace-nowrap">
-                        <Calendar className="w-4 h-4 text-text-muted" />
-                        {formatDate(m.datePrevue)}
-                      </div>
-                    </td>
-                    <td className="p-4">
-                      <div className="text-xs space-y-0.5 text-text-primary whitespace-nowrap">
-                        <div>
-                          <span className="text-text-secondary font-medium">BC:</span> <span className="font-bold">{getNumeroCommande(m)}</span>
-                          <span className="text-text-muted"> · {formatDate(getDateCommande(m))}</span>
-                        </div>
-                        <div>
-                          <span className="text-text-secondary font-medium">BL:</span>{' '}
-                          {numerosBL.length > 0
-                            ? <span className="font-bold">{numerosBL.join(', ')}</span>
-                            : <span className="text-text-muted italic">—</span>}
-                        </div>
-                        <div>
-                          <span className="text-text-secondary font-medium">Facture:</span>{' '}
-                          {m.numeroFacture || m.dateFacture ? (
-                            <>
-                              <span className="font-bold">{m.numeroFacture || 'Sans n°'}</span>
-                              {m.dateFacture && <span className="text-text-muted"> · {formatDate(m.dateFacture)}</span>}
-                            </>
-                          ) : (
-                            <span className="text-text-muted italic">—</span>
-                          )}
-                        </div>
-                      </div>
-                    </td>
-                    <td className="p-4">
-                      <div className="font-bold text-text-primary">
-                        {formatMAD(displayTotal)}
-                      </div>
+                    <td className={`${FT.td} text-right tabular-nums`}>
+                      <div className="whitespace-nowrap font-bold text-text-primary">{formatMAD(r.displayTotal)}</div>
                       {m.type === 'curative' && m.pieces && m.pieces.length > 0 && (
-                        <div className="text-[10px] text-text-muted">
-                          (Svc: {formatMAD(m.coutEstime)} | Pièces: {formatMAD(displayTotal - m.coutEstime)})
-                        </div>
+                        <div className="whitespace-nowrap text-[11px] leading-4 text-text-muted">Service {formatMAD(m.coutEstime)}<br />Pièces {formatMAD(r.displayTotal - m.coutEstime)}</div>
                       )}
                     </td>
-                    <td className="p-4">
-                      <div className="flex items-center gap-2">
-                        {getStatusIcon(m.status)}
-                        <span className="text-sm font-semibold text-text-primary">
-                          {getStatusLabel(m.status)}
-                        </span>
-                      </div>
-                    </td>
-                    <td className="p-4 text-right">
-                      <div className="flex items-center justify-end gap-1.5">
-                        {canManage && m.status !== 'terminee' && m.status !== 'annulee' && (
-                          <button
-                            onClick={() => handleReturnToPark(m.id, m.vehiculeId)}
-                            className="px-2 py-1 bg-emerald-500/10 text-emerald-600 hover:bg-emerald-600 hover:text-white rounded text-xs font-bold transition-all flex items-center gap-1 shadow-sm"
-                            title="Retourner au parc (Prêt à travailler)"
-                          >
-                            <CheckCircle className="w-3.5 h-3.5" />
-                            <span>Retour au parc</span>
-                          </button>
-                        )}
-                        {canManage && (
-                          <button
-                            onClick={() => setReferencesTargetId(m.id)}
-                            className="p-1.5 bg-surface-2 text-text-secondary hover:bg-primary hover:text-white rounded transition-colors"
-                            title="Saisir BC / BL / facture"
-                          >
-                            <Receipt className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                        <button
-                          onClick={() => triggerDownloadForExisting(m)}
-                          className="p-1.5 bg-primary/10 text-primary hover:bg-primary hover:text-white rounded transition-colors"
-                          title="Télécharger Bon de Commande (PDF)"
-                        >
-                          <FileText className="w-3.5 h-3.5" />
-                        </button>
-                        {canManage && (
-                          <button 
-                            onClick={(e) => handleDelete(e, m.id)}
-                            className="p-1.5 text-text-muted hover:text-danger hover:bg-danger/10 rounded transition-colors"
-                            title="Supprimer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                      </div>
-                    </td>
+                    <td className={`${FT.td} text-right`}><RowActions m={m} /></td>
                   </tr>
                 );
               })}
               {filteredMaintenances.length === 0 && (
-                <tr>
-                  <td colSpan={9} className="p-8 text-center text-text-secondary">
-                    <Wrench className="w-12 h-12 mx-auto text-border-strong mb-4" />
-                    {maintenances.length > 0 ? (
-                      <>
-                        <p className="text-lg font-bold text-text-primary">Aucune maintenance ne correspond à votre recherche</p>
-                        <p className="text-sm">Modifiez la recherche ou réinitialisez les filtres.</p>
-                      </>
-                    ) : (
-                      <>
-                        <p className="text-lg font-bold text-text-primary">Aucune maintenance planifiée</p>
-                        <p className="text-sm">Cliquez sur nouvelle maintenance pour enregistrer un entretien.</p>
-                      </>
-                    )}
-                  </td>
-                </tr>
+                <tr><td colSpan={6} className="p-8 text-center text-text-secondary"><EmptyMaintenances /></td></tr>
               )}
             </tbody>
           </table>
         </div>
+
+        <ul className="divide-y divide-border md:hidden" aria-label="Maintenances">
+          {filteredMaintenances.map((m) => {
+            const r = rowInfo(m);
+            return (
+              <li key={m.id} className="p-4">
+                <div className="flex items-start justify-between gap-3">
+                  <VehicleCell immatriculation={r.vehicule?.immatriculation} sub={`${r.vehicule?.marque || ''} ${r.vehicule?.modele || ''}`} />
+                  <div className="shrink-0 text-right font-bold tabular-nums text-text-primary">{formatMAD(r.displayTotal)}</div>
+                </div>
+                <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+                  <TypeBadge type={m.type} />
+                  <span className="flex items-center gap-1 font-semibold text-text-secondary">{getStatusIcon(m.status)}{getStatusLabel(m.status)}</span>
+                  <span className="flex items-center gap-1 text-text-secondary"><Calendar className="h-3.5 w-3.5" />{formatDate(m.datePrevue)}</span>
+                </div>
+                <p className="mt-2 text-sm font-semibold text-text-primary">{m.description}</p>
+                <PartsAndDocs m={m} />
+                {(r.supplierLine || r.refLine) && <p className="mt-1 text-xs text-text-muted">{r.supplierLine}{r.supplierLine && r.refLine ? ' · ' : ''}{r.refLine}</p>}
+                <div className="mt-3 flex justify-end"><RowActions m={m} /></div>
+              </li>
+            );
+          })}
+          {filteredMaintenances.length === 0 && <li className="p-8 text-center text-text-secondary"><EmptyMaintenances /></li>}
+        </ul>
       </div>
 
       {/* Add Maintenance Modal */}

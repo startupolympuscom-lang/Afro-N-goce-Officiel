@@ -1,25 +1,39 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { X, Calendar, Plus, Trash2, CheckCircle2, XCircle, FileText, AlertTriangle } from 'lucide-react';
+import { X, Calendar, Plus, Trash2, CheckCircle2, XCircle, FileText, AlertTriangle, Pencil, User } from 'lucide-react';
 import { useChauffeurStore } from '../../stores/useChauffeurStore';
 import { useDocumentStore } from '../../stores/useDocumentStore';
 import { TypeDocument } from '../../types';
 import { formatDate } from '../../lib/formatters';
 import { DatePicker } from '../../components/ui/DatePicker';
+import { useVehiculeStore } from '../../stores/useVehiculeStore';
+import { useCarburantStore } from '../../stores/useCarburantStore';
+import { useMissionStore } from '../../stores/useMissionStore';
+import { useInfractionStore } from '../../stores/useInfractionStore';
+import { addMonths, monthLabel } from '../../lib/fleetReports';
+import { formatMAD } from '../../lib/formatters';
+import { alertText, assignedVehicle, daysUntil, driverActivity, driverAlerts, seniority, thisMonth } from './driverInfo';
 
 interface ChauffeurDetailsModalProps {
   chauffeurId: string;
   onClose: () => void;
+  /** Opens the edit form (admins). */
+  onEdit?: () => void;
 }
 
-export function ChauffeurDetailsModal({ chauffeurId, onClose }: ChauffeurDetailsModalProps) {
+export function ChauffeurDetailsModal({ chauffeurId, onClose, onEdit }: ChauffeurDetailsModalProps) {
   const { chauffeurs } = useChauffeurStore();
   const { documents, addDocument, deleteDocument } = useDocumentStore();
   
   const chauffeur = chauffeurs.find(c => c.id === chauffeurId);
   const chauffeurDocuments = documents.filter(d => d.entiteId === chauffeurId && d.entiteType === 'chauffeur');
 
-  const [activeTab, setActiveTab] = useState<'documents'>('documents');
+  const [activeTab, setActiveTab] = useState<'profil' | 'documents'>('profil');
+  const vehicules = useVehiculeStore((s) => s.vehicules);
+  const tickets = useCarburantStore((s) => s.tickets);
+  const missions = useMissionStore((s) => s.missions);
+  const infractions = useInfractionStore((s) => s.infractions);
+  const [isSubmitting, setIsSubmitting] = useState(false); // before the early return: hooks always run in the same order
 
   // Document form state
   const [docType, setDocType] = useState<TypeDocument>('permis_conduire');
@@ -29,8 +43,6 @@ export function ChauffeurDetailsModal({ chauffeurId, onClose }: ChauffeurDetails
   const [docFichierUrl, setDocFichierUrl] = useState('');
 
   if (!chauffeur) return null;
-
-  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const handleAddDocument = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -73,15 +85,32 @@ export function ChauffeurDetailsModal({ chauffeurId, onClose }: ChauffeurDetails
               </h2>
               <p className="text-sm text-text-secondary mt-1">CIN: {chauffeur.cin}</p>
             </div>
-            <button
-              onClick={onClose}
-              className="p-2 text-text-muted hover:text-text-primary hover:bg-surface rounded-lg transition-colors"
-            >
-              <X className="w-5 h-5" />
-            </button>
+            <div className="flex items-center gap-1">
+              {onEdit && (
+                <button onClick={onEdit} className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface px-3 py-2 text-sm font-medium text-text-primary hover:bg-surface-2">
+                  <Pencil className="h-4 w-4" /> Modifier
+                </button>
+              )}
+              <button
+                onClick={onClose}
+                aria-label="Fermer"
+                className="p-2 text-text-muted hover:text-text-primary hover:bg-surface rounded-lg transition-colors"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
           </div>
 
           <div className="flex border-b border-border px-6 bg-surface-2">
+            <button
+              onClick={() => setActiveTab('profil')}
+              className={`px-4 py-3 text-sm font-medium border-b-2 transition-colors flex items-center gap-2 ${
+                activeTab === 'profil' ? 'border-primary text-primary' : 'border-transparent text-text-secondary hover:text-text-primary'
+              }`}
+            >
+              <User className="w-4 h-4" />
+              Profil
+            </button>
             <button
               onClick={() => setActiveTab('documents')}
               className={`px-4 py-3 text-sm font-medium border-b-2 transition-colors flex items-center gap-2 ${
@@ -96,6 +125,77 @@ export function ChauffeurDetailsModal({ chauffeurId, onClose }: ChauffeurDetails
           </div>
 
           <div className="p-6 overflow-y-auto flex-1">
+            {activeTab === 'profil' && (() => {
+              const vehicule = assignedVehicle(chauffeur, vehicules);
+              const alerts = driverAlerts(chauffeur, documents, 60);
+              const months = [0, 1, 2].map((i) => addMonths(thisMonth(), -i));
+              const recent = missions.filter((m) => m.chauffeurId === chauffeur.id)
+                .sort((a, b) => (b.dateDepartReelle || b.dateDepartPlanifiee).localeCompare(a.dateDepartReelle || a.dateDepartPlanifiee)).slice(0, 5);
+              const exp = (d?: string) => {
+                const n = daysUntil(d);
+                if (n === null) return <span className="text-text-muted">Non renseignée</span>;
+                return <span className={n < 0 ? 'font-semibold text-danger' : n <= 30 ? 'font-semibold text-warning' : ''}>{formatDate(d!)}{n < 0 ? ' (expiré)' : n <= 30 ? ` (dans ${n} j)` : ''}</span>;
+              };
+              const info: [string, React.ReactNode][] = [
+                ['Téléphone', chauffeur.telephone], ['Email', chauffeur.email || '—'], ['Adresse', chauffeur.adresse || '—'],
+                ["Contact d'urgence", [chauffeur.contactUrgenceNom, chauffeur.contactUrgenceTel].filter(Boolean).join(' · ') || '—'],
+                ['Véhicule assigné', vehicule ? `${vehicule.immatriculation} - ${vehicule.marque} ${vehicule.modele}` : 'Aucun'],
+                ['Embauche', chauffeur.dateEmbauche ? `${formatDate(chauffeur.dateEmbauche)} (${seniority(chauffeur.dateEmbauche)})` : '—'],
+                ['Permis', `${chauffeur.categoriePermis}${chauffeur.numeroPermis ? ` · n° ${chauffeur.numeroPermis}` : ''}`],
+                ['Expiration du permis', exp(chauffeur.dateExpirationPermis)],
+                ['Certificat médical', exp(chauffeur.dateExpirationCertificatMedical)],
+                ['Carte conducteur', chauffeur.numeroCarte || chauffeur.dateExpirationCarte ? <>{chauffeur.numeroCarte ? `n° ${chauffeur.numeroCarte} · ` : ''}{exp(chauffeur.dateExpirationCarte)}</> : '—'],
+              ];
+              return (
+                <div className="space-y-6">
+                  {alerts.length > 0 && (
+                    <div className="space-y-1 rounded-xl border border-warning/30 bg-warning/5 p-3">
+                      {alerts.map((a) => <p key={`${a.label}${a.date}`} className={`flex items-center gap-2 text-sm font-medium ${a.days < 0 ? 'text-danger' : 'text-warning'}`}><AlertTriangle className="h-4 w-4 shrink-0" />{alertText(a)}</p>)}
+                    </div>
+                  )}
+                  <dl className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2">
+                    {info.map(([k, v]) => <div key={k}><dt className="text-xs text-text-muted">{k}</dt><dd className="text-sm text-text-primary">{v}</dd></div>)}
+                  </dl>
+                  <div>
+                    <h3 className="mb-2 text-sm font-semibold text-text-primary">Activité des 3 derniers mois</h3>
+                    <div className="overflow-hidden rounded-xl border border-border">
+                      <table className="w-full text-left text-sm">
+                        <thead className="border-b border-border bg-surface-2 text-xs font-semibold uppercase tracking-wide text-text-muted">
+                          <tr><th className="px-3 py-2">Mois</th><th className="px-3 py-2 text-right">Missions</th><th className="px-3 py-2 text-right">Km</th><th className="hidden px-3 py-2 text-right sm:table-cell">Carburant</th><th className="px-3 py-2 text-right">Infractions</th></tr>
+                        </thead>
+                        <tbody className="divide-y divide-border">
+                          {months.map((m) => {
+                            const a = driverActivity(chauffeur.id, m, tickets, missions, infractions);
+                            return (
+                              <tr key={m}>
+                                <td className="px-3 py-2 font-medium text-text-primary">{monthLabel(m)}{m === thisMonth() ? <span className="ml-1 text-xs font-normal text-text-muted">(en cours)</span> : null}</td>
+                                <td className="px-3 py-2 text-right tabular-nums">{a.done}/{a.missions}</td>
+                                <td className="px-3 py-2 text-right tabular-nums">{new Intl.NumberFormat('fr-FR').format(a.km)}</td>
+                                <td className="hidden px-3 py-2 text-right tabular-nums sm:table-cell">{a.pleins} · {a.litres} L</td>
+                                <td className={`px-3 py-2 text-right tabular-nums ${a.infractions ? 'text-danger' : ''}`}>{a.infractions}{a.amendes ? ` · ${formatMAD(a.amendes)}` : ''}</td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                  <div>
+                    <h3 className="mb-2 text-sm font-semibold text-text-primary">Dernières missions</h3>
+                    {recent.length === 0 ? <p className="text-sm text-text-muted">Aucune mission enregistrée.</p> : (
+                      <ul className="divide-y divide-border rounded-xl border border-border">
+                        {recent.map((m) => (
+                          <li key={m.id} className="flex items-center justify-between gap-3 px-3 py-2 text-sm">
+                            <span className="min-w-0 truncate text-text-primary">{m.depart} → {m.destination}</span>
+                            <span className="shrink-0 text-xs text-text-muted">{formatDate(m.dateDepartReelle || m.dateDepartPlanifiee)} · {{ planifiee: 'Planifiée', en_cours: 'En cours', terminee: 'Terminée', annulee: 'Annulée' }[m.status] || m.status}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
             {activeTab === 'documents' && (
               <div className="space-y-6">
                 <form onSubmit={handleAddDocument} className="grid grid-cols-1 sm:grid-cols-2 gap-4">

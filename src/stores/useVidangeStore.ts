@@ -28,6 +28,8 @@ export interface Vidange {
   kilometrage: number;
   prochainKilometrage: number;
   typeHuileId?: string;
+  /** Oil put in the engine, in litres. */
+  quantiteHuile?: number;
   coutHuile?: number;
   filtreHuile?: boolean;
   coutFiltreHuile?: number;

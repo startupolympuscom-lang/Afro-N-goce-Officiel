@@ -29,6 +29,7 @@ import { formatMAD, formatDate, formatDatetime } from '../../../lib/formatters';
 import { motion, AnimatePresence } from 'motion/react';
 import { DocumentsField } from '../../../components/fleet/DocumentsField';
 import { DocumentsModal } from '../../../components/fleet/DocumentsModal';
+import { FT } from '../../../components/fleet/FleetTable';
 import { cleanFleetDocs, type FleetDocRef } from '../../../lib/fleetDocuments';
 import { AfroNegoceLogo } from '../../../components/Logo';
 
@@ -509,9 +510,9 @@ export default function CarburantPage() {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
+      <div className="grid grid-cols-1 gap-6">
         {/* Left Column - 3/5 */}
-        <div className="lg:col-span-3 space-y-6">
+        <div className="min-w-0 space-y-6">
           <div className="bg-surface p-4 rounded-xl border border-border shadow-sm flex flex-col gap-4">
             <div className="flex items-center gap-4">
               <div className="relative flex-1">
@@ -642,23 +643,23 @@ export default function CarburantPage() {
             )}
           </div>
 
-          <div className="bg-surface rounded-xl border border-border shadow-sm overflow-hidden">
+          <div className={FT.wrap}>
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="bg-surface-2 text-text-secondary font-medium border-b border-border">
+              <table className={FT.table}>
+                <thead className={FT.head}>
                   <tr>
-                    <th className="px-6 py-4">Véhicule / Parc</th>
-                    <th className="px-6 py-4">Ravitaillements</th>
-                    <th className="px-6 py-4">Volume Total</th>
-                    <th className="px-6 py-4">Efficacité (L/100)</th>
-                    <th className="px-6 py-4 text-right">Budget</th>
-                    <th className="px-6 py-4 text-right">Actions</th>
+                    <th className={FT.th}>Véhicule / Parc</th>
+                    <th className={`${FT.th} hidden xl:table-cell`}>Ravitaillements</th>
+                    <th className={`${FT.th} text-right`}>Volume</th>
+                    <th className={`${FT.th} hidden md:table-cell`}>Efficacité (L/100)</th>
+                    <th className={`${FT.th} text-right`}>Coût</th>
+                    <th className={`${FT.th} hidden text-right xl:table-cell`}><span className="sr-only">Détails</span></th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
                   {groupedTickets.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="px-6 py-12 text-center text-text-secondary">
+                      <td colSpan={6} className="px-4 py-12 text-center text-text-secondary">
                         <Fuel className="w-12 h-12 mx-auto text-border-strong mb-4" />
                         <p className="text-lg font-medium text-text-primary">Aucun ravitaillement trouvé</p>
                         <p className="text-sm">Modifiez vos filtres ou créez un nouveau ticket.</p>
@@ -674,9 +675,9 @@ export default function CarburantPage() {
                             onClick={() => setExpandedVehicule(isExpanded ? null : id)}
                             className={`cursor-pointer transition-colors ${isExpanded ? 'bg-primary/5' : 'hover:bg-surface-2/50'}`}
                           >
-                            <td className="px-6 py-4">
+                            <td className={FT.td}>
                               <div className="flex items-center gap-3">
-                                <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${
+                                <div className={`hidden w-8 h-8 shrink-0 rounded-lg sm:flex items-center justify-center ${
                                   group.parc === 'Afro Négoce' ? 'bg-amber-100 text-amber-700' : 'bg-blue-100 text-blue-700'
                                 }`}>
                                   <Fuel className="w-4 h-4" />
@@ -685,17 +686,18 @@ export default function CarburantPage() {
                                   <div className="font-bold text-text-primary uppercase tracking-tight whitespace-nowrap">{group.immatriculation}</div>
                                   <div className="text-[10px] font-black text-text-muted uppercase tracking-widest whitespace-nowrap">{group.parc}</div>
                                 </div>
+                                <ChevronDown aria-hidden className={`ml-auto h-4 w-4 shrink-0 text-text-muted transition-transform xl:hidden ${isExpanded ? 'rotate-180' : ''}`} />
                               </div>
                             </td>
-                            <td className="px-6 py-4">
-                              <span className="bg-surface-2 px-2 py-1 rounded-lg text-xs font-bold text-text-primary">
+                            <td className={`${FT.td} hidden xl:table-cell`}>
+                              <span className="whitespace-nowrap bg-surface-2 px-2 py-1 rounded-lg text-xs font-bold text-text-primary">
                                 {group.refills} ticket{group.refills > 1 ? 's' : ''}
                               </span>
                             </td>
-                            <td className="px-6 py-4 font-black text-text-primary">
+                            <td className={`${FT.td} ${FT.num} font-black text-text-primary`}>
                               {group.totalVolume.toFixed(1)} L
                             </td>
-                            <td className="px-6 py-4">
+                            <td className={`${FT.td} hidden md:table-cell`}>
                               {group.efficiency > 0 ? (
                                 <div className="flex items-center gap-2">
                                   <span className={`text-xs font-black px-2 py-0.5 rounded-full ${
@@ -709,11 +711,11 @@ export default function CarburantPage() {
                                 <span className="text-text-muted text-xs italic">Nécessite 2 pleins</span>
                               )}
                             </td>
-                            <td className="px-6 py-4 text-right font-black text-primary">
+                            <td className={`${FT.td} ${FT.num} font-black text-primary`}>
                               {formatMAD(group.totalCost)}
                             </td>
-                            <td className="px-6 py-4 text-right">
-                              <button className="text-primary font-black text-xs uppercase tracking-widest hover:underline">
+                            <td className={`${FT.td} hidden text-right xl:table-cell`}>
+                              <button className="whitespace-nowrap text-primary font-black text-xs uppercase tracking-widest hover:underline">
                                 {isExpanded ? 'Masquer' : 'Détails'}
                               </button>
                             </td>
@@ -729,8 +731,8 @@ export default function CarburantPage() {
                                     exit={{ height: 0, opacity: 0 }}
                                     className="overflow-hidden bg-surface-2/30"
                                   >
-                                    <div className="px-6 py-4 space-y-3">
-                                      <div className="grid grid-cols-6 text-[10px] font-black text-text-muted uppercase tracking-widest px-4 pb-2 border-b border-border/50">
+                                    <div className="px-3 py-4 space-y-3 sm:px-6">
+                                      <div className="hidden sm:grid grid-cols-6 text-[10px] font-black text-text-muted uppercase tracking-widest px-4 pb-2 border-b border-border/50">
                                         <div className="col-span-1">Référence</div>
                                         <div className="col-span-1 text-center">Date</div>
                                         <div className="col-span-1 text-center">KM</div>
@@ -741,10 +743,10 @@ export default function CarburantPage() {
                                       {group.tickets.map(t => {
                                         const efficiencyData = getEfficiency(t.id);
                                         return (
-                                          <div key={t.id} className="grid grid-cols-6 items-center px-4 py-2 bg-surface rounded-lg border border-border/50 shadow-sm">
-                                            <div className="col-span-1 font-mono text-xs font-bold text-text-primary">{t.reference}</div>
-                                            <div className="col-span-1 text-center text-xs text-text-muted">{formatDate(t.dateHeure)}</div>
-                                            <div className="col-span-1 text-center text-xs font-bold">{t.kilometrageAuPlein} km</div>
+                                          <div key={t.id} className="grid grid-cols-3 sm:grid-cols-6 items-center gap-y-1 px-3 sm:px-4 py-2 bg-surface rounded-lg border border-border/50 shadow-sm">
+                                            <div className="col-span-1 font-mono text-xs font-bold text-text-primary">{t.reference}<div className="font-sans text-[10px] font-normal text-text-muted sm:hidden">{formatDate(t.dateHeure)}</div></div>
+                                            <div className="col-span-1 hidden text-center text-xs text-text-muted sm:block">{formatDate(t.dateHeure)}</div>
+                                            <div className="col-span-1 hidden text-center text-xs font-bold sm:block">{t.kilometrageAuPlein} km</div>
                                             <div className="col-span-1 text-center">
                                               <div className="text-xs font-black text-text-primary">{t.volume} L</div>
                                               {efficiencyData && (
@@ -754,7 +756,7 @@ export default function CarburantPage() {
                                               )}
                                             </div>
                                             <div className="col-span-1 text-right text-xs font-black text-primary">{formatMAD(t.coutTotal)}</div>
-                                            <div className="col-span-1 text-right flex justify-end gap-1">
+                                            <div className="col-span-3 sm:col-span-1 text-right flex justify-end gap-1">
                                               {t.prestataireId && (
                                                 <div className="mr-auto">
                                                   <div className="text-[8px] font-black text-text-muted uppercase">Station</div>
@@ -848,14 +850,14 @@ export default function CarburantPage() {
         </div>
 
         {/* Right Column - 2/5 */}
-        <div className="lg:col-span-2 space-y-6">
+        <div className="order-first grid grid-cols-1 items-start gap-6 md:grid-cols-2 xl:grid-cols-3">
           <div className="bg-surface p-6 rounded-2xl border border-border shadow-sm overflow-hidden relative group">
             <div className="absolute top-0 right-0 p-4 opacity-10">
               <Fuel className="w-24 h-24 rotate-12" />
             </div>
             
             <div className="relative z-10">
-              <div className="flex items-center justify-between mb-8">
+              <div className="flex items-center justify-between mb-4">
                 <div>
                   <h3 className="text-xl font-black text-text-primary tracking-tight">Station Interne</h3>
                   <p className="text-xs text-text-muted font-bold uppercase tracking-widest mt-0.5">État du Stock</p>
@@ -865,8 +867,8 @@ export default function CarburantPage() {
                 </div>
               </div>
               
-              <div className="flex flex-col items-center justify-center py-6">
-                <div className="relative w-48 h-48">
+              <div className="flex flex-col items-center justify-center py-1">
+                <div className="relative w-32 h-32">
                   <svg className="w-full h-full" viewBox="0 0 100 100">
                     <circle cx="50" cy="50" r="45" fill="none" stroke="var(--color-border)" strokeWidth="8" opacity="0.5" />
                     <circle 
@@ -882,11 +884,11 @@ export default function CarburantPage() {
                     />
                   </svg>
                   <div className="absolute inset-0 flex flex-col items-center justify-center">
-                    <span className="text-4xl font-black text-text-primary tracking-tighter">{Math.round(pctStock)}%</span>
+                    <span className="text-3xl font-black text-text-primary tracking-tighter">{Math.round(pctStock)}%</span>
                   </div>
                 </div>
                 
-                <div className="mt-8 grid grid-cols-2 gap-4 w-full">
+                <div className="mt-4 grid grid-cols-2 gap-3 w-full">
                   <div className="bg-surface-2 p-3 rounded-xl border border-border">
                     <div className="text-[10px] font-black text-text-muted uppercase tracking-wider mb-1">Actuel</div>
                     <div className="text-lg font-black text-text-primary">{stationInterne.stockActuel.toLocaleString()} L</div>
@@ -898,7 +900,7 @@ export default function CarburantPage() {
                 </div>
 
                 {pctStock < 20 && (
-                  <div className="mt-6 bg-error/10 border border-error/20 text-error px-4 py-3 rounded-xl flex items-center gap-3 w-full">
+                  <div className="mt-4 bg-error/10 border border-error/20 text-error px-4 py-3 rounded-xl flex items-center gap-3 w-full">
                     <AlertTriangle className="w-5 h-5 shrink-0" />
                     <span className="text-xs font-bold leading-tight">Stock critique. Réapprovisionnement urgent conseillé.</span>
                   </div>
@@ -910,7 +912,7 @@ export default function CarburantPage() {
           {/* New Management Card for explicit Reset & Approvisionnement */}
           {canManage && (
             <div className="bg-sidebar p-6 rounded-2xl border border-white/10 shadow-xl text-white">
-              <h3 className="text-sm font-black uppercase tracking-widest mb-6 flex items-center gap-2">
+              <h3 className="text-sm font-black uppercase tracking-widest mb-4 flex items-center gap-2">
                 <Settings className="w-4 h-4 text-primary" />
                 Actions Station
               </h3>

@@ -19,6 +19,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { DatePicker } from '../../../components/ui/DatePicker';
 import { DocumentsField } from '../../../components/fleet/DocumentsField';
 import { DocBadges } from '../../../components/fleet/DocBadges';
+import { FT } from '../../../components/fleet/FleetTable';
 import { cleanFleetDocs, type FleetDocRef } from '../../../lib/fleetDocuments';
 import { jsPDF } from 'jspdf';
 
@@ -90,6 +91,14 @@ function generateVidangePDF(v: Vidange, vehicule: any, oilTypeName: string) {
   doc.setFont('helvetica', 'bold');
   doc.text(`${oilTypeName}`, 35, y);
   y += lineSpacing;
+
+  if (v.quantiteHuile) {
+    doc.setFont('helvetica', 'normal');
+    doc.text(`Quantité d'huile :`, 5, y);
+    doc.setFont('helvetica', 'bold');
+    doc.text(`${v.quantiteHuile.toLocaleString('fr-FR').replace(/[\u202f\u00a0]/g, ' ')} L`, 35, y);
+    y += lineSpacing;
+  }
 
   doc.setFont('helvetica', 'normal');
   doc.text(`Kilométrage actuel :`, 5, y);
@@ -177,6 +186,7 @@ export default function VidangePage() {
   const [typeHuileId, setTypeHuileId] = useState('');
   
   const [coutHuile, setCoutHuile] = useState<string>('');
+  const [quantiteHuile, setQuantiteHuile] = useState<string>('');
   const [coutFiltreHuile, setCoutFiltreHuile] = useState<string>('');
   const [coutFiltreGasoil, setCoutFiltreGasoil] = useState<string>('');
   const [coutFiltreAir, setCoutFiltreAir] = useState<string>('');
@@ -212,6 +222,7 @@ export default function VidangePage() {
     setProchainKilometrage(0);
     setTypeHuileId('');
     setCoutHuile('');
+    setQuantiteHuile('');
     setCoutFiltreHuile('');
     setCoutFiltreGasoil('');
     setCoutFiltreAir('');
@@ -233,6 +244,7 @@ export default function VidangePage() {
     setProchainKilometrage(v.prochainKilometrage);
     setTypeHuileId(v.typeHuileId || '');
     setCoutHuile(v.coutHuile ? String(v.coutHuile) : '');
+    setQuantiteHuile(v.quantiteHuile ? String(v.quantiteHuile) : '');
     setCoutFiltreHuile(v.coutFiltreHuile ? String(v.coutFiltreHuile) : '');
     setCoutFiltreGasoil(v.coutFiltreGasoil ? String(v.coutFiltreGasoil) : '');
     setCoutFiltreAir(v.coutFiltreAir ? String(v.coutFiltreAir) : '');
@@ -255,6 +267,7 @@ export default function VidangePage() {
       kilometrage,
       prochainKilometrage,
       typeHuileId,
+      quantiteHuile: (() => { const q = parseFloat(String(quantiteHuile).replace(',', '.')); return Number.isFinite(q) && q > 0 ? Math.round(q * 10) / 10 : undefined; })(),
       coutHuile: ch,
       filters: selectedFilters,
       cout: totalCout,
@@ -325,8 +338,9 @@ export default function VidangePage() {
   const [litersHuileBrulee, setLitersHuileBrulee] = useState<number>(filteredVidanges.length * capaciteMoyenne);
 
   useEffect(() => {
-    setLitersHuileBrulee(filteredVidanges.length * capaciteMoyenne);
-  }, [filteredVidanges.length, capaciteMoyenne]);
+    // Litres entered on each vidange; the average capacity only fills in for entries without a quantity.
+    setLitersHuileBrulee(Math.round(filteredVidanges.reduce((s, v) => s + (v.quantiteHuile || capaciteMoyenne), 0) * 10) / 10);
+  }, [filteredVidanges, capaciteMoyenne]);
 
   const addFilter = () => {
     setSelectedFilters([...selectedFilters, {
@@ -417,11 +431,11 @@ export default function VidangePage() {
           </div>
           <div className="flex-1">
              <h3 className="text-lg font-bold text-text-primary">Calculateur Huile Brûlée</h3>
-             <p className="text-sm text-text-secondary">Estimation de la quantité d'huile usagée en stock basée sur le nombre de vidanges filtrées ({filteredVidanges.length} affichées).</p>
+             <p className="text-sm text-text-secondary">Huile usagée des {filteredVidanges.length} vidange(s) affichée(s) : quantités saisies, et capacité moyenne pour celles sans quantité ({filteredVidanges.filter(v => !v.quantiteHuile).length}).</p>
           </div>
           <div className="flex flex-wrap sm:flex-nowrap items-center gap-4 sm:border-l sm:border-border sm:pl-6">
             <div>
-              <label className="block text-xs font-medium text-text-secondary mb-1">Capacité Moyenne (L/vidange)</label>
+              <label className="block text-xs font-medium text-text-secondary mb-1">Capacité moyenne (L, si non saisie)</label>
               <input 
                 type="number"
                 value={capaciteMoyenne}
@@ -523,22 +537,22 @@ export default function VidangePage() {
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead className="bg-surface-2 text-text-secondary font-medium border-b border-border">
+          <table className={FT.table}>
+            <thead className={FT.head}>
               <tr>
-                <th className="px-6 py-4">Date</th>
-                <th className="px-6 py-4">Véhicule</th>
-                <th className="px-6 py-4">Détails</th>
-                <th className="px-6 py-4">Kilométrage</th>
-                <th className="px-6 py-4">Prochaine Vidange</th>
-                <th className="px-6 py-4 text-right">Coût Total</th>
-                {canManage && <th className="px-6 py-4 text-right">Actions</th>}
+                <th className={`${FT.th} hidden sm:table-cell`}>Date</th>
+                <th className={FT.th}>Véhicule</th>
+                <th className={`${FT.th} hidden xl:table-cell`}>Huile & filtres</th>
+                <th className={`${FT.th} hidden xl:table-cell text-right`}>Kilométrage</th>
+                <th className={`${FT.th} hidden sm:table-cell text-right`}>Prochaine vidange</th>
+                <th className={`${FT.th} hidden sm:table-cell text-right`}>Coût</th>
+                {canManage && <th className={`${FT.th} text-right`}><span className="sr-only">Actions</span></th>}
               </tr>
             </thead>
-            <tbody className="divide-y divide-border">
+            <tbody className={FT.body}>
               {filteredVidanges.length === 0 ? (
                 <tr>
-                  <td colSpan={canManage ? 7 : 6} className="px-6 py-12 text-center text-text-secondary">
+                  <td colSpan={canManage ? 7 : 6} className="px-4 py-12 text-center text-text-secondary">
                     <Droplet className="w-12 h-12 mx-auto text-border-strong mb-4" />
                     <p className="text-lg font-medium text-text-primary">Aucune vidange enregistrée</p>
                     <p className="text-sm">Créez une nouvelle vidange pour commencer le suivi.</p>
@@ -561,14 +575,17 @@ export default function VidangePage() {
                     (vehicule.kilometrageActuel >= v.prochainKilometrage);
 
                   return (
-                    <tr key={v.id} className="hover:bg-surface-2/50 transition-colors">
-                      <td className="px-6 py-4 text-text-secondary">{formatDate(v.date)}</td>
-                      <td className="px-6 py-4">
-                        <div className="font-bold text-text-primary">{vehicule?.immatriculation}</div>
+                    <tr key={v.id} className={FT.row}>
+                      <td className={`${FT.td} hidden whitespace-nowrap text-text-secondary sm:table-cell`}>{formatDate(v.date)}</td>
+                      <td className={FT.td}>
+                        <div className="whitespace-nowrap font-bold text-text-primary">{vehicule?.immatriculation}</div>
                         <div className="text-text-muted text-xs">{vehicule?.marque} {vehicule?.modele}</div>
+                        <div className="mt-0.5 text-xs text-text-secondary xl:hidden">{oilType?.name || 'Standard'}{v.quantiteHuile ? ` · ${v.quantiteHuile.toLocaleString('fr-FR')} L` : ''}</div>
+                        <div className="mt-0.5 text-xs text-text-secondary sm:hidden">{formatDate(v.date)} · <span className="font-semibold text-text-primary">{formatMAD(v.cout)}</span></div>
+                        <div className={`mt-0.5 text-xs font-semibold sm:hidden ${isOverdue ? 'text-danger' : isCloseToNext ? 'text-warning' : 'text-success'}`}>Prochaine : {v.prochainKilometrage.toLocaleString('fr-FR')} km</div>
                       </td>
-                      <td className="px-6 py-4">
-                        <div className="text-text-primary font-medium">{oilType?.name || 'Standard'}</div>
+                      <td className={`${FT.td} hidden xl:table-cell`}>
+                        <div className="text-text-primary font-medium">{oilType?.name || 'Standard'}{v.quantiteHuile ? <span className="ml-1.5 font-normal text-text-secondary">· {v.quantiteHuile.toLocaleString('fr-FR')} L</span> : null}</div>
                         <div className="text-xs text-text-muted flex gap-1 mt-0.5 flex-wrap">
                           {v.filters?.length ? v.filters.map(f => (
                             <span key={f.id} className="px-1.5 bg-surface-2 rounded">{f.name || f.type}</span>
@@ -579,9 +596,9 @@ export default function VidangePage() {
                           {v.filtreAir && !v.filters?.length && <span className="px-1.5 bg-surface-2 rounded">F.Air</span>}
                         </div>
                       </td>
-                      <td className="px-6 py-4 font-medium">{v.kilometrage.toLocaleString()} km</td>
-                      <td className="px-6 py-4">
-                        <div className={`font-bold inline-flex items-center gap-1.5 ${isOverdue ? 'text-danger' : isCloseToNext ? 'text-warning' : 'text-success'}`}>
+                      <td className={`${FT.td} ${FT.num} hidden font-medium xl:table-cell`}>{v.kilometrage.toLocaleString('fr-FR')} km</td>
+                      <td className={`${FT.td} hidden text-right sm:table-cell`}>
+                        <div className={`whitespace-nowrap font-bold inline-flex items-center gap-1.5 ${isOverdue ? 'text-danger' : isCloseToNext ? 'text-warning' : 'text-success'}`}>
                           {v.prochainKilometrage.toLocaleString()} km
                           {(isCloseToNext || isOverdue) && <AlertTriangle className="w-4 h-4" />}
                         </div>
@@ -591,30 +608,30 @@ export default function VidangePage() {
                            </div>
                         )}
                       </td>
-                      <td className="px-6 py-4 text-right font-bold text-text-primary">
-                        {formatMAD(v.cout)}
+                      <td className={`${FT.td} hidden text-right font-bold text-text-primary sm:table-cell`}>
+                        <span className="whitespace-nowrap tabular-nums">{formatMAD(v.cout)}</span>
                         <DocBadges docs={v.documents} className="mt-1 justify-end" />
                       </td>
                       {canManage && (
-                        <td className="px-6 py-4 text-right">
-                          <div className="flex items-center justify-end gap-2">
+                        <td className={`${FT.td} text-right`}>
+                          <div className="flex items-center justify-end gap-1">
                             <button
                               onClick={() => generateVidangePDF(v, vehicule, oilType?.name || 'Standard')}
-                              className="p-2 text-text-muted hover:text-success hover:bg-success/10 rounded-lg transition-colors"
+                              className="p-1.5 sm:p-2 text-text-muted hover:text-success hover:bg-success/10 rounded-lg transition-colors"
                               title="Télécharger Ticket PDF"
                             >
                               <Download className="w-4 h-4" />
                             </button>
                              <button
                               onClick={() => openEditForm(v)}
-                              className="p-2 text-text-muted hover:text-primary hover:bg-primary/10 rounded-lg transition-colors"
+                              className="p-1.5 sm:p-2 text-text-muted hover:text-primary hover:bg-primary/10 rounded-lg transition-colors"
                               title="Modifier"
                             >
                               <Edit2 className="w-4 h-4" />
                             </button>
                             <button
                               onClick={() => handleDelete(v.id)}
-                              className="p-2 text-text-muted hover:text-error hover:bg-error/10 rounded-lg transition-colors"
+                              className="p-1.5 sm:p-2 text-text-muted hover:text-error hover:bg-error/10 rounded-lg transition-colors"
                               title="Supprimer"
                             >
                               <Trash2 className="w-4 h-4" />
@@ -700,6 +717,24 @@ export default function VidangePage() {
                         <option key={o.id} value={o.id}>{o.name} ({o.intervalKm} km)</option>
                       ))}
                     </select>
+                  </div>
+
+                  <div>
+                    <label htmlFor="vidange-litres" className="block text-sm font-medium text-text-primary mb-1">Quantité d'huile (litres)</label>
+                    <div className="relative">
+                      <input
+                        id="vidange-litres"
+                        type="number"
+                        inputMode="decimal"
+                        min="0"
+                        step="0.1"
+                        value={quantiteHuile}
+                        onChange={e => setQuantiteHuile(e.target.value)}
+                        placeholder="Ex : 32"
+                        className="w-full h-11 pl-4 pr-10 rounded-lg border border-border bg-surface focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all"
+                      />
+                      <span className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-sm text-text-muted">L</span>
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-2 gap-4">

@@ -1,522 +1,256 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
+import { AlertTriangle, CheckCircle2, Clock, LayoutGrid, List, Pencil, Phone, Plus, Search, ShieldAlert, Trash2, Truck, Users, XCircle } from 'lucide-react';
 import { useChauffeurStore } from '../../stores/useChauffeurStore';
 import { useAuthStore } from '../../stores/useAuthStore';
-import { 
-  Plus, 
-  Search, 
-  Filter, 
-  LayoutGrid, 
-  List, 
-  MoreVertical, 
-  Users, 
-  CheckCircle2, 
-  Clock, 
-  XCircle,
-  User,
-  Trash2,
-  TrendingUp,
-  Activity,
-  Phone,
-  Mail,
-  ChevronRight,
-  ShieldCheck
-} from 'lucide-react';
-import { motion, AnimatePresence } from 'motion/react';
-import { LABELS } from '../../lib/constants';
-import { ChauffeurStatus, CategoriePermis } from '../../types';
+import { useVehiculeStore } from '../../stores/useVehiculeStore';
+import { useDocumentStore } from '../../stores/useDocumentStore';
+import { useCarburantStore } from '../../stores/useCarburantStore';
+import { useMissionStore } from '../../stores/useMissionStore';
+import { useInfractionStore } from '../../stores/useInfractionStore';
+import type { Chauffeur, ChauffeurStatus } from '../../types';
+import { formatMAD } from '../../lib/formatters';
+import { monthLabel } from '../../lib/fleetReports';
+import { FT } from '../../components/fleet/FleetTable';
 import { ChauffeurDetailsModal } from './ChauffeurDetailsModal';
+import { ChauffeurFormModal } from './ChauffeurFormModal';
+import { alertText, assignedVehicle, driverActivity, driverAlerts, initials, seniority, thisMonth, type DocAlert } from './driverInfo';
+
+const STATUS: Record<ChauffeurStatus, { label: string; cls: string; Icon: React.ComponentType<{ className?: string }> }> = {
+  actif: { label: 'Actif', cls: 'bg-success/10 text-success border-success/20', Icon: CheckCircle2 },
+  conge: { label: 'En congé', cls: 'bg-warning/10 text-warning border-warning/20', Icon: Clock },
+  suspendu: { label: 'Suspendu', cls: 'bg-danger/10 text-danger border-danger/20', Icon: XCircle },
+};
+type Sort = 'nom' | 'alertes' | 'score' | 'anciennete' | 'activite';
+const SORTS: { id: Sort; label: string }[] = [
+  { id: 'nom', label: 'Nom' }, { id: 'alertes', label: 'Documents à renouveler' }, { id: 'activite', label: 'Missions du mois' },
+  { id: 'score', label: 'Score' }, { id: 'anciennete', label: 'Ancienneté' },
+];
+
+const StatusBadge = ({ status }: { status: ChauffeurStatus }) => {
+  const s = STATUS[status] || STATUS.actif;
+  return <span className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-xs font-semibold ${s.cls}`}><s.Icon className="h-3.5 w-3.5" />{s.label}</span>;
+};
+const AlertBadge = ({ a }: { a: DocAlert }) => (
+  <span className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-semibold ${a.days < 0 ? 'bg-danger/10 text-danger' : 'bg-warning/10 text-warning'}`}>
+    <AlertTriangle className="h-3 w-3" />{alertText(a)}
+  </span>
+);
+const scoreTone = (s: number) => (s >= 70 ? 'text-success' : s >= 40 ? 'text-warning' : 'text-danger');
 
 export default function ChauffeursPage() {
-  const { chauffeurs, addChauffeur, deleteChauffeur } = useChauffeurStore();
-  const user = useAuthStore(s => s.user);
+  const { chauffeurs, deleteChauffeur } = useChauffeurStore();
+  const vehicules = useVehiculeStore((s) => s.vehicules);
+  const documents = useDocumentStore((s) => s.documents);
+  const tickets = useCarburantStore((s) => s.tickets);
+  const missions = useMissionStore((s) => s.missions);
+  const infractions = useInfractionStore((s) => s.infractions);
+  const user = useAuthStore((s) => s.user);
   const canManage = user?.role === 'super_admin' || user?.role === 'admin';
 
-  const [view, setView] = useState<'table' | 'cards'>('cards');
+  const [view, setView] = useState<'cards' | 'table'>('cards');
   const [search, setSearch] = useState('');
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [selectedChauffeurId, setSelectedChauffeurId] = useState<string | null>(null);
+  const [status, setStatus] = useState<ChauffeurStatus | ''>('');
+  const [onlyAlerts, setOnlyAlerts] = useState(false);
+  const [sort, setSort] = useState<Sort>('nom');
+  const [detailsId, setDetailsId] = useState<string | null>(null);
+  const [editing, setEditing] = useState<Chauffeur | 'new' | null>(null);
 
-  // Form state
-  const [nom, setNom] = useState('');
-  const [prenom, setPrenom] = useState('');
-  const [cin, setCin] = useState('');
-  const [telephone, setTelephone] = useState('');
-  const [email, setEmail] = useState('');
-  const [categoriePermis, setCategoriePermis] = useState('B');
+  const month = thisMonth();
+  const rows = useMemo(() => chauffeurs.map((c) => ({
+    c,
+    vehicule: assignedVehicle(c, vehicules),
+    alerts: driverAlerts(c, documents),
+    act: driverActivity(c.id, month, tickets, missions, infractions),
+  })), [chauffeurs, vehicules, documents, tickets, missions, infractions, month]);
 
-  const filteredChauffeurs = chauffeurs.filter(c => 
-    c.nom.toLowerCase().includes(search.toLowerCase()) ||
-    c.prenom.toLowerCase().includes(search.toLowerCase()) ||
-    c.cin.toLowerCase().includes(search.toLowerCase())
-  );
+  const stats = useMemo(() => ({
+    total: chauffeurs.length,
+    actifs: chauffeurs.filter((c) => c.status === 'actif').length,
+    conge: chauffeurs.filter((c) => c.status === 'conge').length,
+    suspendus: chauffeurs.filter((c) => c.status === 'suspendu').length,
+    alerts: rows.filter((r) => r.alerts.length).length,
+    expired: rows.filter((r) => r.alerts.some((a) => a.days < 0)).length,
+    missions: rows.reduce((s, r) => s + r.act.done, 0),
+    km: rows.reduce((s, r) => s + r.act.km, 0),
+    infractions: rows.reduce((s, r) => s + r.act.infractions, 0),
+    amendes: rows.reduce((s, r) => s + r.act.amendes, 0),
+  }), [chauffeurs, rows]);
 
-  const getStatusColor = (status: ChauffeurStatus) => {
-    switch (status) {
-      case 'actif': return 'bg-success/10 text-success border-success/20';
-      case 'conge': return 'bg-warning/10 text-warning border-warning/20';
-      case 'suspendu': return 'bg-danger/10 text-danger border-danger/20';
-      default: return 'bg-surface-2 text-text-secondary border-border';
-    }
-  };
+  const shown = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return rows
+      .filter((r) => !status || r.c.status === status)
+      .filter((r) => !onlyAlerts || r.alerts.length)
+      .filter((r) => !q || `${r.c.prenom} ${r.c.nom} ${r.c.nom} ${r.c.prenom} ${r.c.cin} ${r.c.telephone} ${r.vehicule?.immatriculation || ''}`.toLowerCase().includes(q))
+      .sort((a, b) => {
+        switch (sort) {
+          case 'alertes': return (a.alerts[0]?.days ?? 9999) - (b.alerts[0]?.days ?? 9999);
+          case 'score': return b.c.score - a.c.score;
+          case 'anciennete': return (a.c.dateEmbauche || '').localeCompare(b.c.dateEmbauche || '');
+          case 'activite': return b.act.done - a.act.done || b.act.km - a.act.km;
+          default: return `${a.c.nom} ${a.c.prenom}`.localeCompare(`${b.c.nom} ${b.c.prenom}`, 'fr');
+        }
+      });
+  }, [rows, search, status, onlyAlerts, sort]);
 
-  const getStatusIcon = (status: ChauffeurStatus) => {
-    switch (status) {
-      case 'actif': return <CheckCircle2 className="w-3.5 h-3.5" />;
-      case 'conge': return <Clock className="w-3.5 h-3.5" />;
-      case 'suspendu': return <XCircle className="w-3.5 h-3.5" />;
-      default: return null;
-    }
-  };
-
-  const getScoreColor = (score: number) => {
-    if (score >= 70) return 'text-success stroke-success';
-    if (score >= 40) return 'text-warning stroke-warning';
-    return 'text-danger stroke-danger';
-  };
-
-  const handleAddChauffeur = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!canManage) return;
-    addChauffeur({
-      nom,
-      prenom,
-      cin,
-      telephone,
-      email,
-      categoriePermis: categoriePermis as CategoriePermis,
-      dateEmbauche: new Date().toISOString(),
-    });
-    setIsModalOpen(false);
-    // Reset form
-    setNom('');
-    setPrenom('');
-    setCin('');
-    setTelephone('');
-    setEmail('');
-    setCategoriePermis('B');
-  };
-
-  const handleDelete = (e: React.MouseEvent, id: string) => {
-    e.stopPropagation();
-    if (!canManage) return;
-    if (window.confirm('Êtes-vous sûr de vouloir supprimer ce chauffeur ?')) {
-      deleteChauffeur(id);
-    }
+  const remove = (c: Chauffeur) => {
+    if (!canManage || !window.confirm(`Supprimer ${c.prenom} ${c.nom} ?`)) return;
+    deleteChauffeur(c.id);
   };
 
   return (
-    <div className="space-y-8 relative h-full">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <div className="space-y-6">
+      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
-          <h1 className="text-3xl font-black text-text-primary flex items-center gap-3">
-            Chauffeurs
-            <span className="bg-primary/10 text-primary text-sm font-bold px-3 py-1 rounded-full">
-              {chauffeurs.length}
-            </span>
-          </h1>
-          <p className="text-text-secondary mt-2">Gérez et suivez les performances de votre équipe de conducteurs</p>
+          <h1 className="flex items-center gap-3 text-2xl font-bold text-text-primary">Chauffeurs <span className="rounded-full bg-primary/10 px-2.5 py-0.5 text-sm font-semibold text-primary">{chauffeurs.length}</span></h1>
+          <p className="mt-1 text-text-secondary">Équipe, documents à renouveler et activité du mois ({monthLabel(month).toLowerCase()}).</p>
         </div>
-        
-        <div className="flex items-center gap-3">
-          <div className="bg-surface p-1 rounded-xl border border-border flex items-center shadow-sm">
-            <button 
-              onClick={() => setView('table')}
-              className={`p-2 rounded-lg transition-all ${view === 'table' ? 'bg-surface-2 shadow-sm text-text-primary font-medium' : 'text-text-muted hover:text-text-primary'}`}
-              title="Vue Liste"
-            >
-              <List className="w-5 h-5" />
-            </button>
-            <button 
-              onClick={() => setView('cards')}
-              className={`p-2 rounded-lg transition-all ${view === 'cards' ? 'bg-surface-2 shadow-sm text-text-primary font-medium' : 'text-text-muted hover:text-text-primary'}`}
-              title="Vue Grille"
-            >
-              <LayoutGrid className="w-5 h-5" />
-            </button>
+        <div className="flex items-center gap-2">
+          <div className="flex rounded-lg border border-border bg-surface p-1" role="group" aria-label="Affichage">
+            <button type="button" onClick={() => setView('cards')} aria-pressed={view === 'cards'} aria-label="Cartes" className={`rounded-md p-2 ${view === 'cards' ? 'bg-primary/10 text-primary' : 'text-text-muted hover:text-text-primary'}`}><LayoutGrid className="h-4 w-4" /></button>
+            <button type="button" onClick={() => setView('table')} aria-pressed={view === 'table'} aria-label="Tableau" className={`rounded-md p-2 ${view === 'table' ? 'bg-primary/10 text-primary' : 'text-text-muted hover:text-text-primary'}`}><List className="h-4 w-4" /></button>
           </div>
           {canManage && (
-            <button 
-              onClick={() => setIsModalOpen(true)}
-              className="bg-primary hover:bg-primary-hover text-white px-5 py-2.5 rounded-xl font-bold transition-all shadow-lg shadow-primary/25 hover:shadow-primary/40 flex items-center gap-2 transform hover:-translate-y-0.5"
-            >
-              <Plus className="w-5 h-5" />
-              <span className="hidden sm:inline">Ajouter un chauffeur</span>
-              <span className="sm:hidden">Ajouter</span>
+            <button type="button" onClick={() => setEditing('new')} className="inline-flex h-10 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-white hover:bg-primary-hover">
+              <Plus className="h-4 w-4" /> Ajouter un chauffeur
             </button>
           )}
         </div>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-surface p-5 rounded-2xl border border-border shadow-sm flex items-center gap-4 hover:border-primary/20 transition-colors cursor-pointer group">
-          <div className="w-14 h-14 rounded-2xl bg-primary/10 text-primary flex items-center justify-center group-hover:scale-110 transition-transform">
-            <Users className="w-7 h-7" />
-          </div>
-          <div>
-            <div className="text-sm font-semibold text-text-secondary">Effectif Total</div>
-            <div className="text-2xl font-black text-text-primary">{chauffeurs.length}</div>
-          </div>
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div className="rounded-xl border border-border bg-surface p-4 shadow-sm">
+          <div className="flex items-center gap-2 text-xs font-medium text-text-muted"><Users className="h-4 w-4" /> Effectif</div>
+          <div className="mt-1 text-xl font-bold text-text-primary">{stats.total}</div>
+          <div className="text-xs text-text-secondary">{stats.actifs} actif(s) · {stats.conge} en congé{stats.suspendus ? ` · ${stats.suspendus} suspendu(s)` : ''}</div>
         </div>
-        <div className="bg-surface p-5 rounded-2xl border border-border shadow-sm flex items-center gap-4 hover:border-success/20 transition-colors cursor-pointer group">
-          <div className="w-14 h-14 rounded-2xl bg-success/10 text-success flex items-center justify-center group-hover:scale-110 transition-transform">
-            <CheckCircle2 className="w-7 h-7" />
-          </div>
-          <div>
-            <div className="text-sm font-semibold text-text-secondary">En Activité</div>
-            <div className="text-2xl font-black text-text-primary">{chauffeurs.filter(c => c.status === 'actif').length}</div>
-          </div>
-        </div>
-        <div className="bg-surface p-5 rounded-2xl border border-border shadow-sm flex items-center gap-4 hover:border-warning/20 transition-colors cursor-pointer group">
-          <div className="w-14 h-14 rounded-2xl bg-warning/10 text-warning flex items-center justify-center group-hover:scale-110 transition-transform">
-            <Clock className="w-7 h-7" />
-          </div>
-          <div>
-            <div className="text-sm font-semibold text-text-secondary">En Congé</div>
-            <div className="text-2xl font-black text-text-primary">{chauffeurs.filter(c => c.status === 'conge').length}</div>
-          </div>
-        </div>
-        <div className="bg-surface p-5 rounded-2xl border border-border shadow-sm flex items-center gap-4 hover:border-info/20 transition-colors cursor-pointer group">
-          <div className="w-14 h-14 rounded-2xl bg-info/10 text-info flex items-center justify-center group-hover:scale-110 transition-transform">
-            <TrendingUp className="w-7 h-7" />
-          </div>
-          <div>
-            <div className="text-sm font-semibold text-text-secondary">Score Moyen</div>
-            <div className="text-2xl font-black text-text-primary">
-              {chauffeurs.length > 0 ? Math.round(chauffeurs.reduce((acc, c) => acc + c.score, 0) / chauffeurs.length) : 0}<span className="text-lg text-text-muted">/100</span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div className="bg-surface p-2 rounded-2xl border border-border shadow-sm flex flex-col sm:flex-row gap-2">
-        <div className="relative flex-1">
-          <Search className="w-5 h-5 absolute left-4 top-1/2 -translate-y-1/2 text-text-muted" />
-          <input 
-            type="text" 
-            placeholder="Rechercher par nom, prénom, CIN..." 
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="w-full h-12 pl-12 pr-4 rounded-xl border-none bg-transparent font-medium text-text-primary text-sm focus:outline-none focus:ring-0 placeholder:text-text-muted"
-          />
-        </div>
-        <div className="w-px bg-border hidden sm:block mx-1 my-2"></div>
-        <button className="h-12 px-6 rounded-xl flex items-center justify-center gap-2 text-sm font-bold text-text-secondary hover:bg-surface-2 transition-colors">
-          <Filter className="w-4 h-4" />
-          Filtres
+        <button type="button" onClick={() => setOnlyAlerts(!onlyAlerts)} aria-pressed={onlyAlerts}
+          className={`rounded-xl border bg-surface p-4 text-left shadow-sm transition-colors ${onlyAlerts ? 'border-primary ring-1 ring-primary/30' : 'border-border hover:border-primary/40'}`}>
+          <div className="flex items-center gap-2 text-xs font-medium text-text-muted"><ShieldAlert className="h-4 w-4" /> Documents à renouveler</div>
+          <div className={`mt-1 text-xl font-bold ${stats.alerts ? 'text-warning' : 'text-text-primary'}`}>{stats.alerts}</div>
+          <div className="text-xs text-text-secondary">{stats.expired ? `${stats.expired} chauffeur(s) avec un document expiré` : 'Expirés ou sous 30 jours'}</div>
         </button>
+        <div className="rounded-xl border border-border bg-surface p-4 shadow-sm">
+          <div className="flex items-center gap-2 text-xs font-medium text-text-muted"><Truck className="h-4 w-4" /> Missions du mois</div>
+          <div className="mt-1 text-xl font-bold text-text-primary">{stats.missions}</div>
+          <div className="text-xs text-text-secondary">{new Intl.NumberFormat('fr-FR').format(stats.km)} km parcourus</div>
+        </div>
+        <div className="rounded-xl border border-border bg-surface p-4 shadow-sm">
+          <div className="flex items-center gap-2 text-xs font-medium text-text-muted"><AlertTriangle className="h-4 w-4" /> Infractions du mois</div>
+          <div className="mt-1 text-xl font-bold text-text-primary">{stats.infractions}</div>
+          <div className="text-xs text-text-secondary">{stats.amendes ? `${formatMAD(stats.amendes)} d'amendes` : 'Aucune amende'}</div>
+        </div>
       </div>
 
-      {view === 'table' ? (
-        <div className="bg-surface rounded-2xl border border-border shadow-sm overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="bg-surface-2/60 text-text-secondary font-bold border-b border-border text-xs uppercase tracking-wider">
-                <tr>
-                  <th className="px-6 py-5">Chauffeur</th>
-                  <th className="px-6 py-5">CIN</th>
-                  <th className="px-6 py-5">Contact</th>
-                  <th className="px-6 py-5">Permis</th>
-                  <th className="px-6 py-5">Score</th>
-                  <th className="px-6 py-5">Statut</th>
-                  <th className="px-6 py-5 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {filteredChauffeurs.map((c) => (
-                  <tr 
-                    key={c.id} 
-                    className="hover:bg-surface-2/40 transition-colors group cursor-pointer"
-                    onClick={() => setSelectedChauffeurId(c.id)}
-                  >
-                    <td className="px-6 py-4">
-                      <div className="flex items-center gap-4">
-                        <div className="w-10 h-10 rounded-full bg-primary/10 text-primary flex items-center justify-center font-bold text-sm">
-                          {c.prenom[0]}{c.nom[0]}
-                        </div>
-                        <div>
-                          <div className="font-bold text-text-primary group-hover:text-primary transition-colors">{c.prenom} {c.nom}</div>
-                          <div className="text-xs text-text-muted mt-0.5">Ajouté le {new Date(c.dateEmbauche).toLocaleDateString('fr-FR')}</div>
-                        </div>
-                      </div>
-                    </td>
-                    <td className="px-6 py-4">
-                      <span className="font-mono text-sm font-medium text-text-secondary">{c.cin}</span>
-                    </td>
-                    <td className="px-6 py-4">
-                      <div className="flex flex-col gap-1">
-                        <div className="text-sm font-medium text-text-secondary flex items-center gap-1.5"><Phone className="w-3.5 h-3.5" />{c.telephone}</div>
-                        {c.email && <div className="text-xs text-text-muted flex items-center gap-1.5"><Mail className="w-3.5 h-3.5" />{c.email}</div>}
-                      </div>
-                    </td>
-                    <td className="px-6 py-4">
-                      <span className="bg-surface text-text-primary px-3 py-1 rounded-lg text-xs font-bold border border-border shadow-sm flex items-center w-fit gap-1.5">
-                        <ShieldCheck className="w-3.5 h-3.5 text-text-muted" />
-                        {c.categoriePermis}
-                      </span>
-                    </td>
-                    <td className="px-6 py-4">
-                      <div className={`font-bold flex items-center gap-1 p-1 px-2 rounded-lg bg-surface-2 border border-border w-fit ${getScoreColor(c.score).split(' ')[0]}`}>
-                        <TrendingUp className="w-3 h-3" />
-                        {c.score}/100
-                      </div>
-                    </td>
-                    <td className="px-6 py-4">
-                      <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border shadow-sm ${getStatusColor(c.status)}`}>
-                        {getStatusIcon(c.status)}
-                        {LABELS.status[c.status]}
-                      </span>
-                    </td>
-                    <td className="px-6 py-4 text-right">
-                      <div className="flex items-center justify-end gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                        {canManage && (
-                          <button 
-                            onClick={(e) => handleDelete(e, c.id)}
-                            className="p-2 text-text-muted hover:text-danger hover:bg-danger/10 rounded-lg transition-colors border border-transparent hover:border-danger/20"
-                            title="Supprimer"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        )}
-                        <button className="p-2 text-text-muted hover:text-primary hover:bg-primary/10 rounded-lg transition-colors border border-transparent hover:border-primary/20">
-                          <ChevronRight className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+      <div className="flex flex-col gap-3 rounded-xl border border-border bg-surface p-3 shadow-sm lg:flex-row lg:items-center">
+        <div className="relative flex-1">
+          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted" />
+          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Nom, CIN, téléphone, véhicule…" aria-label="Rechercher un chauffeur"
+            className="h-10 w-full rounded-lg border border-border bg-surface pl-9 pr-3 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20" />
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex gap-1 overflow-x-auto" role="group" aria-label="Statut">
+            {([['', 'Tous'], ['actif', 'Actifs'], ['conge', 'En congé'], ['suspendu', 'Suspendus']] as [ChauffeurStatus | '', string][]).map(([id, label]) => (
+              <button key={id || 'all'} type="button" onClick={() => setStatus(id)} aria-pressed={status === id}
+                className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-medium ${status === id ? 'bg-primary text-white' : 'text-text-secondary hover:bg-surface-2'}`}>{label}</button>
+            ))}
           </div>
-          {filteredChauffeurs.length === 0 && (
-            <div className="p-16 text-center">
-              <div className="w-20 h-20 bg-surface-2 rounded-3xl flex items-center justify-center mx-auto mb-4 border border-border shadow-inner">
-                <Users className="w-10 h-10 text-text-muted" />
-              </div>
-              <h3 className="text-xl font-bold text-text-primary mb-2">Aucun chauffeur trouvé</h3>
-              <p className="text-text-secondary max-w-sm mx-auto">La liste des chauffeurs est vide ou aucun résultat ne correspond à votre recherche.</p>
-            </div>
-          )}
+          <label className="flex items-center gap-2 text-sm text-text-secondary">
+            <input type="checkbox" checked={onlyAlerts} onChange={(e) => setOnlyAlerts(e.target.checked)} className="h-4 w-4 rounded border-border" />
+            À renouveler
+          </label>
+          <select value={sort} onChange={(e) => setSort(e.target.value as Sort)} aria-label="Trier par" className="h-10 rounded-lg border border-border bg-surface px-3 text-sm outline-none focus:border-primary">
+            {SORTS.map((s) => <option key={s.id} value={s.id}>Trier : {s.label}</option>)}
+          </select>
         </div>
-      ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
-          {filteredChauffeurs.map((c) => (
-            <motion.div 
-              key={c.id}
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              onClick={() => setSelectedChauffeurId(c.id)}
-              className="group bg-surface rounded-3xl border border-border shadow-sm overflow-hidden hover:shadow-xl hover:border-primary/30 transition-all duration-300 hover:-translate-y-1 flex flex-col relative cursor-pointer"
-            >
-              {canManage && (
-                <button 
-                  onClick={(e) => handleDelete(e, c.id)}
-                  className="absolute top-4 right-4 p-2.5 text-text-muted hover:text-danger hover:bg-danger/10 border border-transparent hover:border-danger/20 rounded-xl opacity-0 group-hover:opacity-100 transition-all z-10"
-                  title="Supprimer"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              )}
-              
-              <div className="absolute top-0 inset-x-0 h-32 bg-gradient-to-b from-primary/5 to-transparent z-0"></div>
+      </div>
 
-              <div className="p-6 flex-1 flex flex-col items-center text-center relative z-10">
-                <div className="relative mb-5 mt-2">
-                  <div className="w-24 h-24 rounded-3xl rotate-3 group-hover:rotate-6 transition-transform shadow-md bg-primary/10 text-primary flex items-center justify-center font-black text-3xl border-4 border-surface overflow-hidden">
-                    <span className="-rotate-3 group-hover:-rotate-6 transition-transform">{c.prenom[0]}{c.nom[0]}</span>
-                  </div>
-                  <div className="absolute -bottom-3 -right-3 w-12 h-12 bg-surface rounded-2xl shadow-lg border border-border p-1">
-                    <svg viewBox="0 0 36 36" className={`w-full h-full ${getScoreColor(c.score)}`}>
-                      <path
-                        className="stroke-surface-2"
-                        strokeWidth="3.5"
-                        fill="none"
-                        d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
-                      />
-                      <path
-                        className="stroke-current"
-                        strokeWidth="3.5"
-                        strokeDasharray={`${c.score}, 100`}
-                        strokeLinecap="round"
-                        fill="none"
-                        d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
-                      />
-                    </svg>
-                    <div className="absolute inset-0 flex items-center justify-center text-[10px] font-black text-text-primary">
-                      {c.score}
-                    </div>
-                  </div>
-                </div>
-                
-                <h3 className="text-xl font-bold text-text-primary group-hover:text-primary transition-colors">{c.prenom} {c.nom}</h3>
-                <p className="text-sm font-medium text-text-secondary font-mono mt-1 flex items-center justify-center gap-1"><User className="w-3.5 h-3.5" />{c.cin}</p>
-                
-                <div className="mt-5 flex flex-wrap justify-center gap-2">
-                  <span className="bg-surface text-text-primary px-3 py-1.5 rounded-full text-xs font-bold border border-border shadow-sm flex items-center gap-1">
-                    <ShieldCheck className="w-3.5 h-3.5 text-text-muted" /> Permis {c.categoriePermis}
-                  </span>
-                  <span className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold border shadow-sm ${getStatusColor(c.status)}`}>
-                    {getStatusIcon(c.status)}
-                    {LABELS.status[c.status]}
-                  </span>
-                </div>
+      {shown.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-border bg-surface p-10 text-center text-sm text-text-muted">
+          {chauffeurs.length ? 'Aucun chauffeur ne correspond à ces filtres.' : 'Aucun chauffeur pour l’instant.'}
+        </div>
+      ) : view === 'cards' ? (
+        <ul className="grid grid-cols-1 gap-4 md:grid-cols-2 2xl:grid-cols-3" aria-label="Chauffeurs">
+          {shown.map(({ c, vehicule, alerts, act }) => (
+            <li key={c.id} className="flex flex-col rounded-xl border border-border bg-surface shadow-sm">
+              <button type="button" onClick={() => setDetailsId(c.id)} className="flex items-start gap-3 p-4 text-left">
+                <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-base font-bold text-primary">{initials(c)}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-bold text-text-primary">{c.prenom} {c.nom}</span>
+                  <span className="block text-xs text-text-muted">CIN {c.cin} · Permis {c.categoriePermis}{c.dateEmbauche ? ` · ${seniority(c.dateEmbauche)}` : ''}</span>
+                  <span className="mt-1.5 flex flex-wrap items-center gap-1.5"><StatusBadge status={c.status} /></span>
+                </span>
+                <span className="text-right">
+                  <span className={`block text-lg font-bold tabular-nums ${scoreTone(c.score)}`}>{c.score}</span>
+                  <span className="block text-[10px] uppercase tracking-wide text-text-muted">score</span>
+                </span>
+              </button>
+              <dl className="grid grid-cols-2 gap-x-4 gap-y-2 border-t border-border px-4 py-3 text-sm">
+                <div><dt className="text-xs text-text-muted">Véhicule</dt><dd className="font-medium text-text-primary">{vehicule ? vehicule.immatriculation : <span className="text-text-muted">Non assigné</span>}</dd></div>
+                <div><dt className="text-xs text-text-muted">Téléphone</dt><dd><a href={`tel:${c.telephone.replace(/\s/g, '')}`} className="inline-flex items-center gap-1 font-medium text-primary hover:underline"><Phone className="h-3.5 w-3.5" />{c.telephone}</a></dd></div>
+                <div className="col-span-2"><dt className="text-xs text-text-muted">Ce mois-ci</dt><dd className="text-text-primary">{act.done}/{act.missions} mission(s) · {new Intl.NumberFormat('fr-FR').format(act.km)} km · {act.pleins} plein(s){act.infractions ? <span className="text-danger"> · {act.infractions} infraction(s)</span> : ''}</dd></div>
+              </dl>
+              {alerts.length > 0 && <div className="flex flex-wrap gap-1.5 border-t border-border px-4 py-3">{alerts.map((a) => <AlertBadge key={`${a.label}${a.date}`} a={a} />)}</div>}
+              <div className="mt-auto flex items-center justify-end gap-1 border-t border-border px-3 py-2">
+                <button type="button" onClick={() => setDetailsId(c.id)} className="rounded-lg px-3 py-1.5 text-sm font-medium text-primary hover:bg-primary/10">Détails</button>
+                {canManage && <button type="button" onClick={() => setEditing(c)} aria-label={`Modifier ${c.prenom} ${c.nom}`} className="rounded-lg p-2 text-text-muted hover:bg-surface-2 hover:text-text-primary"><Pencil className="h-4 w-4" /></button>}
+                {canManage && <button type="button" onClick={() => remove(c)} aria-label={`Supprimer ${c.prenom} ${c.nom}`} className="rounded-lg p-2 text-text-muted hover:bg-danger/10 hover:text-danger"><Trash2 className="h-4 w-4" /></button>}
               </div>
-              
-              <div className="border-t border-border bg-surface/50 p-4 flex flex-col gap-3 relative z-10 backdrop-blur-sm">
-                <div className="flex justify-between items-center text-sm">
-                  <span className="text-text-muted flex items-center gap-1.5"><Phone className="w-4 h-4" /></span>
-                  <span className="font-semibold text-text-primary">{c.telephone}</span>
-                </div>
-                {c.email && (
-                  <div className="flex justify-between items-center text-sm">
-                    <span className="text-text-muted flex items-center gap-1.5"><Mail className="w-4 h-4" /></span>
-                    <span className="font-semibold text-text-primary truncate ml-4" title={c.email}>{c.email}</span>
-                  </div>
-                )}
-                <div className="pt-2 border-t border-border/50 text-center">
-                   <span className="text-sm font-black text-primary inline-flex items-center gap-1 group-hover:translate-x-1 transition-transform">Voir Profil <ChevronRight className="w-4 h-4" /></span>
-                </div>
-              </div>
-            </motion.div>
+            </li>
           ))}
+        </ul>
+      ) : (
+        <div className={FT.wrap}>
+          <table className={FT.table}>
+            <thead className={FT.head}>
+              <tr>
+                <th className={FT.th}>Chauffeur</th>
+                <th className={`${FT.th} hidden md:table-cell`}>Statut</th>
+                <th className={`${FT.th} hidden sm:table-cell`}>Véhicule</th>
+                <th className={`${FT.th} hidden xl:table-cell`}>Documents</th>
+                <th className={`${FT.th} hidden lg:table-cell text-right`}>Ce mois-ci</th>
+                <th className={`${FT.th} text-right`}>Score</th>
+                {canManage && <th className={`${FT.th} text-right`}><span className="sr-only">Actions</span></th>}
+              </tr>
+            </thead>
+            <tbody className={FT.body}>
+              {shown.map(({ c, vehicule, alerts, act }) => (
+                <tr key={c.id} className={`${FT.row} cursor-pointer`} onClick={() => setDetailsId(c.id)}>
+                  <td className={FT.td}>
+                    <div className="flex items-center gap-3">
+                      <span className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-sm font-bold text-primary sm:flex">{initials(c)}</span>
+                      <div className="min-w-0">
+                        <div className="font-bold text-text-primary">{c.prenom} {c.nom}</div>
+                        <div className="text-xs text-text-muted">{c.telephone}</div>
+                        {alerts.length > 0 && <div className="mt-1 xl:hidden"><AlertBadge a={alerts[0]} /></div>}
+                      </div>
+                    </div>
+                  </td>
+                  <td className={`${FT.td} hidden md:table-cell`}><StatusBadge status={c.status} /></td>
+                  <td className={`${FT.td} hidden whitespace-nowrap sm:table-cell`}>{vehicule?.immatriculation || <span className="text-text-muted">—</span>}</td>
+                  <td className={`${FT.td} hidden xl:table-cell`}>{alerts.length ? <div className="flex flex-col items-start gap-1">{alerts.map((a) => <AlertBadge key={`${a.label}${a.date}`} a={a} />)}</div> : <span className="text-xs text-success">À jour</span>}</td>
+                  <td className={`${FT.td} hidden text-right lg:table-cell`}><span className="whitespace-nowrap">{act.done}/{act.missions} mission(s)</span><span className="block text-xs text-text-muted">{new Intl.NumberFormat('fr-FR').format(act.km)} km · {act.infractions} infraction(s)</span></td>
+                  <td className={`${FT.td} text-right font-bold tabular-nums ${scoreTone(c.score)}`}>{c.score}</td>
+                  {canManage && (
+                    <td className={`${FT.td} text-right`} onClick={(e) => e.stopPropagation()}>
+                      <div className="flex justify-end gap-1">
+                        <button type="button" onClick={() => setEditing(c)} aria-label={`Modifier ${c.prenom} ${c.nom}`} className="rounded-lg p-1.5 text-text-muted hover:bg-surface-2 hover:text-text-primary"><Pencil className="h-4 w-4" /></button>
+                        <button type="button" onClick={() => remove(c)} aria-label={`Supprimer ${c.prenom} ${c.nom}`} className="rounded-lg p-1.5 text-text-muted hover:bg-danger/10 hover:text-danger"><Trash2 className="h-4 w-4" /></button>
+                      </div>
+                    </td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       )}
 
-      {/* Add Chauffeur Modal */}
-      <AnimatePresence>
-        {isModalOpen && canManage && (
-          <>
-            <motion.div 
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setIsModalOpen(false)}
-              className="fixed inset-0 bg-black/50 z-40 backdrop-blur-sm"
-            />
-            <motion.div 
-              initial={{ opacity: 0, scale: 0.95, y: 20 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.95, y: 20 }}
-              className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-full max-w-lg bg-surface rounded-xl shadow-2xl z-50 overflow-hidden flex flex-col max-h-[90vh]"
-            >
-              <div className="p-6 border-b border-border flex items-center justify-between bg-surface">
-                <h2 className="text-xl font-bold text-text-primary flex items-center gap-2">
-                  <User className="w-5 h-5 text-primary" />
-                  Ajouter un chauffeur
-                </h2>
-                <button 
-                  onClick={() => setIsModalOpen(false)}
-                  className="p-2 text-text-muted hover:text-text-primary hover:bg-surface-2 rounded-md transition-colors"
-                >
-                  ✕
-                </button>
-              </div>
-              
-              <div className="p-6 overflow-y-auto">
-                <form id="add-chauffeur-form" onSubmit={handleAddChauffeur} className="space-y-4">
-                  <div className="grid grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-sm font-medium text-text-primary mb-1">Prénom</label>
-                      <input 
-                        type="text" 
-                        required
-                        value={prenom}
-                        onChange={e => setPrenom(e.target.value)}
-                        placeholder="Ex: Ahmed" 
-                        className="w-full h-11 px-4 rounded-lg border border-border bg-surface focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all" 
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-sm font-medium text-text-primary mb-1">Nom</label>
-                      <input 
-                        type="text" 
-                        required
-                        value={nom}
-                        onChange={e => setNom(e.target.value)}
-                        placeholder="Ex: Benali" 
-                        className="w-full h-11 px-4 rounded-lg border border-border bg-surface focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all" 
-                      />
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-sm font-medium text-text-primary mb-1">CIN</label>
-                      <input 
-                        type="text" 
-                        required
-                        value={cin}
-                        onChange={e => setCin(e.target.value.toUpperCase())}
-                        placeholder="Ex: AB123456" 
-                        className="w-full h-11 px-4 rounded-lg border border-border bg-surface focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all font-mono uppercase" 
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-sm font-medium text-text-primary mb-1">Catégorie Permis</label>
-                      <select 
-                        required
-                        value={categoriePermis}
-                        onChange={e => setCategoriePermis(e.target.value)}
-                        className="w-full h-11 px-4 rounded-lg border border-border bg-surface focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all" 
-                      >
-                        <option value="B">B</option>
-                        <option value="C">C</option>
-                        <option value="D">D</option>
-                        <option value="EC">EC</option>
-                      </select>
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-sm font-medium text-text-primary mb-1">Téléphone</label>
-                      <input 
-                        type="tel" 
-                        required
-                        value={telephone}
-                        onChange={e => setTelephone(e.target.value)}
-                        placeholder="Ex: 0612345678" 
-                        className="w-full h-11 px-4 rounded-lg border border-border bg-surface focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all" 
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-sm font-medium text-text-primary mb-1">Email</label>
-                      <input 
-                        type="email" 
-                        required
-                        value={email}
-                        onChange={e => setEmail(e.target.value)}
-                        placeholder="Ex: ahmed@example.com" 
-                        className="w-full h-11 px-4 rounded-lg border border-border bg-surface focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all" 
-                      />
-                    </div>
-                  </div>
-                </form>
-              </div>
-              
-              <div className="p-6 border-t border-border bg-surface-2 flex gap-3 mt-auto">
-                <button 
-                  onClick={() => setIsModalOpen(false)}
-                  className="flex-1 h-11 bg-surface border border-border hover:bg-surface-2 text-text-primary rounded-lg font-medium transition-colors"
-                >
-                  Annuler
-                </button>
-                <button 
-                  type="submit"
-                  form="add-chauffeur-form"
-                  className="flex-1 h-11 bg-primary hover:bg-primary-hover text-white rounded-lg font-medium transition-colors"
-                >
-                  Ajouter
-                </button>
-              </div>
-            </motion.div>
-          </>
-        )}
-      </AnimatePresence>
-
-      {selectedChauffeurId && (
-        <ChauffeurDetailsModal
-          chauffeurId={selectedChauffeurId}
-          onClose={() => setSelectedChauffeurId(null)}
-        />
+      {detailsId && (
+        <ChauffeurDetailsModal chauffeurId={detailsId} onClose={() => setDetailsId(null)}
+          onEdit={canManage ? () => { const c = chauffeurs.find((x) => x.id === detailsId); setDetailsId(null); if (c) setEditing(c); } : undefined} />
       )}
+      {editing && <ChauffeurFormModal chauffeur={editing === 'new' ? undefined : editing} onClose={() => setEditing(null)} />}
     </div>
   );
 }
